@@ -14,7 +14,7 @@ use crate::log_segment_files::{
 use crate::path::{LogPathFileType, ParsedLogPath};
 use crate::snapshot::SnapshotRef;
 use crate::utils::require;
-use crate::{Engine, KernelError, KernelErrorCondition, KernelResult, LogPath, Version};
+use crate::{Engine, KernelError, KernelResult, LogPath, Version};
 
 /// Builder for a [`CommitRange`].
 ///
@@ -213,16 +213,15 @@ impl CommitRangeBuilder {
 
     fn validate_supported_modes(&self) -> KernelResult<()> {
         if self.snapshot.is_some() && !self.commit_range_validation {
-            return Err(KernelError::from(KernelErrorCondition::CommitRange(
-                "Disabling commit range validation is only supported for path-based commit ranges"
-                    .to_string(),
-            )));
+            return Err(KernelError::commit_range(
+                "Disabling commit range validation is only supported for path-based commit ranges",
+            ));
         }
         if self.commit_ordering == CommitOrdering::DescendingOrder && !self.commit_range_validation
         {
-            return Err(KernelError::from(KernelErrorCondition::CommitRange(
-                "Disabling commit range validation requires ascending commit ordering".to_string(),
-            )));
+            return Err(KernelError::commit_range(
+                "Disabling commit range validation requires ascending commit ordering",
+            ));
         }
         Ok(())
     }
@@ -277,10 +276,7 @@ impl CommitRangeBuilder {
             configured_end_version,
         )?
         .ascending_commit_files;
-        let last_version = commit_files
-            .last()
-            .ok_or(KernelError::from(KernelErrorCondition::EmptyLog))?
-            .version;
+        let last_version = commit_files.last().ok_or(KernelError::empty_log())?.version;
         let end_version = configured_end_version.unwrap_or(last_version);
         Ok(ResolvedCommitFiles {
             commit_files,
@@ -364,10 +360,7 @@ impl CommitRangeBuilder {
         validate_start_version_available(start_version, commit_files.first())?;
         validate_commit_files_sorted(commit_files)?;
         validate_commit_files_contiguous(commit_files)?;
-        let last_version = commit_files
-            .last()
-            .ok_or(KernelError::from(KernelErrorCondition::EmptyLog))?
-            .version;
+        let last_version = commit_files.last().ok_or(KernelError::empty_log())?.version;
         validate_terminal_commit_available(end_version, last_version)
     }
 
@@ -375,10 +368,10 @@ impl CommitRangeBuilder {
         if let Some(max_catalog_version) = self.max_catalog_version {
             require!(
                 self.start_version <= max_catalog_version,
-                KernelError::from(KernelErrorCondition::MaxCatalogVersion(format!(
+                KernelError::max_catalog_version(format!(
                     "Start version {} exceeds max catalog version {max_catalog_version}",
                     self.start_version
-                )))
+                ))
             );
         }
         validate_catalog_managed_log_tail(
@@ -412,8 +405,8 @@ struct ResolvedCommitFiles {
 
 fn validate_version_range(start: Version, end: Version) -> KernelResult<()> {
     if start > end {
-        return Err(KernelError::from(KernelErrorCondition::CommitRange(
-            format!("start_version ({start}) must be <= end_version ({end})",),
+        return Err(KernelError::commit_range(format!(
+            "start_version ({start}) must be <= end_version ({end})",
         )));
     }
 
@@ -427,9 +420,7 @@ fn validate_terminal_commit_available(end: Version, available_end: Version) -> K
                 "Commit version overflow while validating the end of a commit range",
             )
         })?;
-        return Err(KernelError::from(KernelErrorCondition::MissingVersion(
-            missing_version,
-        )));
+        return Err(KernelError::missing_version(missing_version));
     }
     Ok(())
 }

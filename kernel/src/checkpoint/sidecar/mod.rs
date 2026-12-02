@@ -12,7 +12,7 @@ use crate::expressions::{
 use crate::schema::{DataType, SchemaRef, StructField, schema_ref, try_schema};
 use crate::{
     Engine, EngineData, EvaluationHandler, ExpressionEvaluator, FileMeta, KernelError,
-    KernelErrorCondition, KernelResult, PredicateEvaluator,
+    KernelResult, PredicateEvaluator,
 };
 
 /// Field names of the `sidecar` action struct.
@@ -82,8 +82,8 @@ pub(super) fn create_sidecar_action_batch(
                     // We explicitly fill it with `Scalar::Null` here, since
                     // `StructData::try_new` requires one value per schema field.
                     SIDECAR_SCHEMA_TAGS => Ok(Scalar::Null(field.data_type().clone())),
-                    other => Err(KernelError::from(KernelErrorCondition::CheckpointWrite(
-                        format!("Unexpected sidecar field: {other}"),
+                    other => Err(KernelError::checkpoint_write(format!(
+                        "Unexpected sidecar field: {other}"
                     ))),
                 })
                 .try_collect()?;

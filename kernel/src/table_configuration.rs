@@ -48,7 +48,7 @@ use crate::table_features::{
 use crate::table_properties::{COLUMN_MAPPING_MODE, TableProperties};
 use crate::transforms::SchemaTransform as _;
 use crate::utils::require;
-use crate::{DeltaError, Error, KernelError, KernelErrorCondition, KernelResult, Result, Version};
+use crate::{DeltaError, Error, KernelError, KernelResult, Result, Version};
 
 /// Logical and physical schemas for the structured statistics emitted by a scan.
 ///
@@ -1217,11 +1217,9 @@ impl TableConfiguration {
         // MIN_VALID_RW_VERSION..=MAX_VALID_WRITER_VERSION
         require!(
             self.protocol.min_writer_version() >= MIN_VALID_RW_VERSION,
-            Error::Kernel(KernelError::from(KernelErrorCondition::InvalidProtocol(
-                format!(
-                    "min_writer_version must be >= {MIN_VALID_RW_VERSION}, got {}",
-                    self.protocol.min_writer_version()
-                )
+            Error::Kernel(KernelError::invalid_protocol(format!(
+                "min_writer_version must be >= {MIN_VALID_RW_VERSION}, got {}",
+                self.protocol.min_writer_version()
             )))
         );
         // Version check: kernel supports writer versions 1..=MAX_VALID_WRITER_VERSION

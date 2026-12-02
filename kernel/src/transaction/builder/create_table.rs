@@ -180,9 +180,7 @@ fn ensure_table_does_not_exist(
             // - Some(Err(other)) means real error -> propagate
             // - None means empty iterator -> OK for new table
             match files.next() {
-                Some(Ok(_)) => Err(KernelError::from(
-                    KernelErrorCondition::TableAlreadyExistsAtPath(table_path.to_string()),
-                )),
+                Some(Ok(_)) => Err(KernelError::table_already_exists_at_path(table_path)),
                 None => Ok(()),
                 Some(Err(error))
                     if matches!(error.condition(), KernelErrorCondition::FileNotFound(_)) =>

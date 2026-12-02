@@ -2204,7 +2204,7 @@ mod tests {
                 && self.target_reads.fetch_add(1, AtomicOrdering::SeqCst) > 0
             {
                 return Err(if self.cancelled {
-                    KernelError::from(KernelErrorCondition::Cancelled)
+                    KernelError::cancelled()
                 } else {
                     KernelError::generic("boundary read failed")
                 });

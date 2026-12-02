@@ -1846,9 +1846,7 @@ mod tests {
             _actions: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
             _commit_metadata: CommitMetadata,
         ) -> KernelResult<CommitResponse> {
-            let error = KernelError::from(KernelErrorCondition::IOError(std::io::Error::other(
-                "simulated IO error",
-            )));
+            let error = KernelError::from(std::io::Error::other("simulated IO error"));
             Err(if self.with_backtrace {
                 (error).with_test_backtrace(Box::new(Backtrace::force_capture()))
             } else {

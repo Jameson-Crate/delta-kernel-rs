@@ -88,8 +88,8 @@ use crate::table_features::{ColumnMappingMode, Operation};
 use crate::transforms::{ExpressionTransform, SchemaTransform, transform_output_type};
 use crate::utils::{FoldWithOption as _, IteratorExt, require};
 use crate::{
-    DeltaError, Engine, EngineData, Error, FileMeta, KernelError, KernelErrorCondition,
-    KernelResult, KernelResultIterator, Result, ResultIterator, SnapshotRef, Version,
+    DeltaError, Engine, EngineData, Error, FileMeta, KernelError, KernelResult,
+    KernelResultIterator, Result, ResultIterator, SnapshotRef, Version,
 };
 
 pub(crate) mod data_skipping;
@@ -1344,13 +1344,11 @@ impl Scan {
             CancellableIterator::new(existing_data.map(Ok), self.cancellation_token.clone());
 
         if existing_version > self.snapshot.version() {
-            return Err(Error::Kernel(KernelError::from(
-                KernelErrorCondition::Generic(format!(
-                    "existing_version {} is greater than current version {}",
-                    existing_version,
-                    self.snapshot.version()
-                )),
-            )));
+            return Err(Error::Kernel(KernelError::generic(format!(
+                "existing_version {} is greater than current version {}",
+                existing_version,
+                self.snapshot.version()
+            ))));
         }
 
         // in order to be processed by our log replay, we must re-shape the existing scan metadata

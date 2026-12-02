@@ -14,7 +14,7 @@ use crate::expressions::{ArrayData, Expression, Scalar, lit, null_lit};
 use crate::schema::{
     ArrayType, ColumnName, DataType, SchemaRef, ToSchema as _, column_name, lazy_schema_ref,
 };
-use crate::{EngineData, KernelError, KernelErrorCondition, KernelResult};
+use crate::{EngineData, KernelError, KernelResult};
 
 /// Extracts deletion vector content from a DeletionVectorDescriptor.
 ///
@@ -50,10 +50,9 @@ pub(crate) fn extract_deletion_vector_content(
             dv.path_or_inline_dv.clone()
         }
         DeletionVectorStorageType::Inline => {
-            return Err(KernelError::from(KernelErrorCondition::DeletionVector(
-                "Inline deletion vectors are not supported. They must be persisted first."
-                    .to_string(),
-            )));
+            return Err(KernelError::deletion_vector(
+                "Inline deletion vectors are not supported. They must be persisted first.",
+            ));
         }
     };
     // Add 8 bytes to convert from Delta's size to Iceberg's size (full blob): Delta's
@@ -200,9 +199,7 @@ impl AddDeletionVectorColumns {
             )));
         }
         let invalid = |message: String| {
-            KernelError::from(KernelErrorCondition::DeletionVector(format!(
-                "Deletion vector '{location}' {message}"
-            )))
+            KernelError::deletion_vector(format!("Deletion vector '{location}' {message}"))
         };
         // The descriptor's strict casts reject values too large for its i32 fields, but not
         // negative ones.

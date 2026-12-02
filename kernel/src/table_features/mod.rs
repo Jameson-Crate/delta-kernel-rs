@@ -37,7 +37,7 @@ use crate::schema::derive_macro_utils::ToDataType;
 use crate::schema::{DataType, Schema, schema_has_invariants};
 use crate::table_properties::TableProperties;
 use crate::utils::require;
-use crate::{DeltaError, KernelError, KernelErrorCondition, KernelResult, Result};
+use crate::{DeltaError, KernelError, KernelResult, Result};
 
 mod column_mapping;
 #[cfg(feature = "geo-type-in-dev")]
@@ -1120,10 +1120,10 @@ pub(crate) fn ensure_domain_metadata_dependency(
 pub(crate) fn check_reader_version_range(protocol: &Protocol) -> KernelResult<()> {
     require!(
         protocol.min_reader_version() >= MIN_VALID_RW_VERSION,
-        KernelError::from(KernelErrorCondition::InvalidProtocol(format!(
+        KernelError::invalid_protocol(format!(
             "min_reader_version must be >= {MIN_VALID_RW_VERSION}, got {}",
             protocol.min_reader_version()
-        )))
+        ))
     );
     if protocol.min_reader_version() > MAX_VALID_READER_VERSION {
         return Err(KernelError::unsupported(format!(

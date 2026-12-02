@@ -18,7 +18,7 @@ use crate::engine_data::{FilteredEngineData, GetData, TypedGetData as _};
 use crate::expressions::column_name;
 use crate::schema::{ColumnName, ColumnNamesAndTypes, DataType};
 use crate::utils::require;
-use crate::{EngineData, KernelError, KernelErrorCondition, KernelResult, RowVisitor};
+use crate::{EngineData, KernelError, KernelResult, RowVisitor};
 
 /// File-level statistics for a table version: total file count, size, and histogram.
 ///
@@ -335,10 +335,10 @@ impl RowVisitor for FileStatsVisitor<'_, '_> {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == 1,
-            KernelError::from(KernelErrorCondition::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of FileStatsVisitor getters: {}",
                 getters.len()
-            )))
+            ))
         );
         for i in 0..row_count {
             let selected = match self.selection_vector {

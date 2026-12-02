@@ -21,7 +21,7 @@ use crate::schema::{
     parse_interval_type,
 };
 use crate::utils::require;
-use crate::{KernelError, KernelErrorCondition, KernelResult};
+use crate::{KernelError, KernelResult};
 
 pub(crate) const MONTHS_PER_YEAR: i32 = 12;
 
@@ -223,11 +223,11 @@ impl ArrayData {
                     ))
                 // check element types match
                 } else if *tpe.element_type() != v.data_type() {
-                    Err(KernelError::from(KernelErrorCondition::Schema(format!(
+                    Err(KernelError::schema(format!(
                         "Array scalar type mismatch: expected {}, got {}",
                         tpe.element_type(),
                         v.data_type()
-                    ))))
+                    )))
                 } else {
                     Ok(v)
                 }
@@ -297,21 +297,21 @@ impl MapData {
                 let (k, v) = (key.into(), val.into());
                 // check key types match
                 if k.data_type() != *key_type {
-                    Err(KernelError::from(KernelErrorCondition::Schema(format!(
+                    Err(KernelError::schema(format!(
                         "Map scalar type mismatch: expected key type {}, got key type {}",
                         key_type,
                         k.data_type()
-                    ))))
+                    )))
                 // keys can't be null
                 } else if k.is_null() {
                     Err(KernelError::schema("Map key cannot be null"))
                 // check val types match
                 } else if v.data_type() != *val_type {
-                    Err(KernelError::from(KernelErrorCondition::Schema(format!(
+                    Err(KernelError::schema(format!(
                         "Map scalar type mismatch: expected value type {}, got value type {}",
                         val_type,
                         v.data_type()
-                    ))))
+                    )))
                 // vals can only be null if value_contains_null is true
                 } else if v.is_null() && !data_type.value_contains_null {
                     Err(KernelError::schema(
@@ -1117,11 +1117,9 @@ impl PrimitiveType {
             IntervalDayTime(dtype) => parse_day_time_interval(raw, *dtype),
             // Kernel does not support parsing text into Geometry/Geography types yet.
             #[cfg(feature = "geo-type-in-dev")]
-            Geometry(_) | Geography(_) => {
-                Err(KernelError::from(KernelErrorCondition::Unsupported(
-                    format!("parse_scalar is not supported for {self:?}"),
-                )))
-            }
+            Geometry(_) | Geography(_) => Err(KernelError::unsupported(format!(
+                "parse_scalar is not supported for {self:?}"
+            ))),
         }
     }
 
@@ -1146,10 +1144,7 @@ impl PrimitiveType {
     }
 
     fn parse_error(&self, raw: &str) -> KernelError {
-        KernelError::from(KernelErrorCondition::ParseError(
-            raw.to_string(),
-            self.data_type(),
-        ))
+        KernelError::parse_error(raw, self.data_type())
     }
 
     /// Parse a string as a scalar value, returning an error if the string is not parseable.

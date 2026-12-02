@@ -15,7 +15,7 @@ use crate::expressions::{
 };
 use crate::schema::{DataType, SchemaRef, StructType};
 use crate::table_features::ColumnMappingMode;
-use crate::{KernelError, KernelErrorCondition, KernelResult};
+use crate::{KernelError, KernelResult};
 
 /// A list of field transforms used to convert physical file data to logical scan output.
 // TODO: Rename this physical-to-logical read fixup concept in a follow-up PR. "Transform" used to
@@ -95,8 +95,8 @@ pub(crate) fn parse_partition_value(
     column_mapping_mode: ColumnMappingMode,
 ) -> KernelResult<(usize, (String, Scalar))> {
     let Some(field) = logical_schema.field_at_index(field_idx) else {
-        return Err(KernelError::from(KernelErrorCondition::InternalError(
-            format!("out of bounds partition column field index {field_idx}"),
+        return Err(KernelError::internal_error(format!(
+            "out of bounds partition column field index {field_idx}"
         )));
     };
     let name = field.physical_name(column_mapping_mode);
@@ -184,8 +184,8 @@ pub(crate) fn get_transform_expr(
                 insert_after,
             } => {
                 let Some((_, partition_value)) = metadata_values.remove(field_index) else {
-                    return Err(KernelError::from(KernelErrorCondition::MissingData(
-                        format!("missing partition value for field index {field_index}"),
+                    return Err(KernelError::missing_data(format!(
+                        "missing partition value for field index {field_index}"
                     )));
                 };
 
@@ -211,10 +211,8 @@ pub(crate) fn get_transform_expr(
                 } else {
                     // Column doesn't exist physically - treat as partition column
                     let Some((_, partition_value)) = metadata_values.remove(field_index) else {
-                        return Err(KernelError::from(KernelErrorCondition::MissingData(
-                            format!(
-                                "missing partition value for dynamic column '{physical_name}' at index {field_index}"
-                            ),
+                        return Err(KernelError::missing_data(format!(
+                            "missing partition value for dynamic column '{physical_name}' at index {field_index}"
                         )));
                     };
 

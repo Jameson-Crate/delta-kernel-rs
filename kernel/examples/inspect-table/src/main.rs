@@ -18,7 +18,7 @@ use delta_kernel::metrics::{LoggingMetricsReporter, WithMetricsReporterLayer};
 use delta_kernel::scan::ScanBuilder;
 use delta_kernel::scan::state::ScanFile;
 use delta_kernel::schema::{ColumnNamesAndTypes, DataType};
-use delta_kernel::{KernelError, KernelErrorCondition, KernelResult, Snapshot};
+use delta_kernel::{KernelError, KernelResult, Snapshot};
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
@@ -117,11 +117,9 @@ impl RowVisitor for LogVisitor {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         let expected = NAMES_AND_TYPES.as_ref().0.len();
         if getters.len() != expected {
-            return Err(KernelError::from(KernelErrorCondition::InternalError(
-                format!(
-                    "Wrong number of LogVisitor getters: {}, expected {expected}",
-                    getters.len()
-                ),
+            return Err(KernelError::internal_error(format!(
+                "Wrong number of LogVisitor getters: {}, expected {expected}",
+                getters.len()
             )));
         }
         let (add_start, add_end) = self.offsets[ADD_NAME];

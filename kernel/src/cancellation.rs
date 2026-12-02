@@ -33,7 +33,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::{AsAny, KernelError, KernelErrorCondition, KernelResult};
+use crate::{AsAny, KernelError, KernelResult};
 
 /// A shared, thread-safe cancellation token. Held as an `Arc` because the lazy scan iterator and
 /// the engine reads it drives can outlive the builder call and run on other threads.
@@ -50,7 +50,7 @@ pub type CancelledFuture<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 /// Used as a pre-flight check to avoid starting an already-cancelled operation.
 pub(crate) fn check_cancelled(token: Option<&CancellationTokenRef>) -> KernelResult<()> {
     match token {
-        Some(t) if t.is_cancelled() => Err(KernelError::from(KernelErrorCondition::Cancelled)),
+        Some(t) if t.is_cancelled() => Err(KernelError::cancelled()),
         _ => Ok(()),
     }
 }
@@ -140,9 +140,7 @@ where
             return None;
         }
         let item = match self.token.as_ref() {
-            Some(token) if token.is_cancelled() => {
-                Some(Err(KernelError::from(KernelErrorCondition::Cancelled)))
-            }
+            Some(token) if token.is_cancelled() => Some(Err(KernelError::cancelled())),
             _ => self.inner.next(),
         };
         self.done = !matches!(&item, Some(Ok(_)));

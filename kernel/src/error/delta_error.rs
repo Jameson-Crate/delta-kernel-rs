@@ -229,7 +229,7 @@ impl DeltaError {
     /// ```
     /// use delta_kernel::{DeltaError, KernelError, KernelErrorCondition};
     ///
-    /// let cause = KernelError::from(KernelErrorCondition::EmptyLog);
+    /// let cause = KernelError::empty_log();
     /// let error = DeltaError::path_does_not_exist("table", Some(Box::new(cause)));
     /// let kernel = error.try_into_kernel_error().unwrap();
     /// assert!(matches!(kernel.condition(), KernelErrorCondition::EmptyLog));
@@ -638,7 +638,7 @@ mod tests {
     #[rstest]
     #[case::no_source(None)]
     #[case::foreign_source(Some(Box::new(io::Error::other("foreign cause")) as BoxedError))]
-    #[case::opaque_kernel(Some(Box::new(OpaqueContext(Box::new(KernelError::from(crate::KernelErrorCondition::EmptyLog)))) as BoxedError))]
+    #[case::opaque_kernel(Some(Box::new(OpaqueContext(Box::new(KernelError::empty_log()))) as BoxedError))]
     #[case::empty_nested_delta(Some(Box::new(DeltaError::invalid_version(-1, None)) as BoxedError))]
     fn failed_extraction_preserves_original_error(
         #[case] source: Option<BoxedError>,

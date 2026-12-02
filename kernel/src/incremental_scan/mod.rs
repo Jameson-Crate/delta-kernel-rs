@@ -19,8 +19,8 @@ use crate::snapshot::SnapshotRef;
 use crate::table_features::Operation;
 use crate::utils::require;
 use crate::{
-    Engine, EngineData, Error, FileDataReadResultIterator, FileMeta, KernelError,
-    KernelErrorCondition, KernelResult, PredicateRef, Result, Version,
+    Engine, EngineData, Error, FileDataReadResultIterator, FileMeta, KernelError, KernelResult,
+    PredicateRef, Result, Version,
 };
 
 /// Builder for an incremental scan over `(base_version, target_version]`. Construct via
@@ -731,10 +731,10 @@ impl RowVisitor for IncrementalDedupVisitor<'_, '_> {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == NUM_GETTERS,
-            KernelError::from(KernelErrorCondition::InternalError(format!(
+            KernelError::internal_error(format!(
                 "IncrementalDedupVisitor expected {NUM_GETTERS} getters, got {}",
                 getters.len()
-            )))
+            ))
         );
 
         for i in 0..row_count {

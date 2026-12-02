@@ -18,8 +18,6 @@
 
 use std::collections::HashSet;
 
-use crate::KernelErrorCondition;
-
 mod delta;
 mod file_size_histogram;
 mod file_stats;
@@ -363,12 +361,10 @@ impl TryFrom<&Crc> for CrcRaw {
     fn try_from(crc: &Crc) -> KernelResult<Self> {
         crc.validate()?;
         let FileStatsState::Complete(stats) = &crc.file_stats_state else {
-            return Err(KernelError::from(
-                KernelErrorCondition::ChecksumWriteUnsupported(format!(
-                    "Cannot serialize CRC with {:?} file stats",
-                    crc.file_stats_state
-                )),
-            ));
+            return Err(KernelError::checksum_write_unsupported(format!(
+                "Cannot serialize CRC with {:?} file stats",
+                crc.file_stats_state
+            )));
         };
         Ok(CrcRaw {
             txn_id: None,

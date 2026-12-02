@@ -11,7 +11,7 @@ use crate::error::add_scalar_path_context;
 use crate::expressions::{MapData, Scalar, StructData};
 use crate::schema::{ArrayType, DataType, MapType, SchemaRef, StructField, ToSchema};
 use crate::utils::require;
-use crate::{KernelError, KernelErrorCondition, KernelResult};
+use crate::{KernelError, KernelResult};
 
 /// Converts a type to a [`DataType`]. Implemented for the primitive types and automatically derived
 /// for all types that implement [`ToSchema`].
@@ -276,12 +276,9 @@ impl StructDataFields {
         KernelError: From<T::Error>,
     {
         let expected = self.expected.field(field_name).ok_or_else(|| {
-            KernelError::new(
-                KernelErrorCondition::InternalError(format!(
-                    "Derived schema does not contain generated field {field_name:?}"
-                )),
-                None,
-            )
+            KernelError::internal_error(format!(
+                "Derived schema does not contain generated field {field_name:?}"
+            ))
         })?;
         let missing = || {
             add_scalar_path_context(

@@ -4,7 +4,7 @@ use url::Url;
 
 use crate::path::{LogPathFileType, ParsedLogPath, published_commit_file_name};
 use crate::utils::require;
-use crate::{FileMeta, KernelError, KernelErrorCondition, KernelResult, Version};
+use crate::{FileMeta, KernelError, KernelResult, Version};
 
 /// A catalog commit that has been ratified by the catalog but not yet published to the Delta log.
 ///
@@ -30,10 +30,10 @@ impl CatalogCommit {
     ) -> KernelResult<Self> {
         require!(
             catalog_commit.file_type == LogPathFileType::StagedCommit,
-            KernelError::from(KernelErrorCondition::Generic(format!(
+            KernelError::generic(format!(
                 "Cannot construct CatalogCommit. Expected a StagedCommit, got {:?}",
                 catalog_commit.file_type
-            )))
+            ))
         );
         Ok(Self {
             version: catalog_commit.version,
@@ -124,13 +124,13 @@ impl PublishMetadata {
             .all(|[a, b]| a.version() + 1 == b.version())
             .then_some(())
             .ok_or_else(|| {
-                KernelError::from(KernelErrorCondition::Generic(format!(
+                KernelError::generic(format!(
                     "Catalog commits must be contiguous: got versions {:?}",
                     commits_to_publish
                         .iter()
                         .map(|c| c.version())
                         .collect::<Vec<_>>()
-                )))
+                ))
             })
     }
 
@@ -140,12 +140,12 @@ impl PublishMetadata {
     ) -> KernelResult<()> {
         match commits_to_publish.last().map(|c| c.version()) {
             Some(v) if v == publish_to_version => Ok(()),
-            Some(v) => Err(KernelError::from(KernelErrorCondition::Generic(format!(
+            Some(v) => Err(KernelError::generic(format!(
                 "Catalog commits must end with snapshot version {publish_to_version}, but got {v}"
-            )))),
-            None => Err(KernelError::from(KernelErrorCondition::Generic(format!(
+            ))),
+            None => Err(KernelError::generic(format!(
                 "Catalog commits are empty, expected snapshot version {publish_to_version}"
-            )))),
+            ))),
         }
     }
 }

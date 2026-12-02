@@ -21,8 +21,8 @@ use delta_kernel::snapshot::CheckpointWriteResult;
 use delta_kernel::transaction::UpdateTableOperation;
 use delta_kernel::{
     Engine, EngineData, FileDataReadResultIterator, FileMeta, FileSize, FileSlice,
-    FilteredEngineData, JsonHandler, KernelError, KernelErrorCondition, KernelResult,
-    KernelResultIterator, ParquetFooter, ParquetHandler, Snapshot, StorageHandler,
+    FilteredEngineData, JsonHandler, KernelError, KernelResult, KernelResultIterator,
+    ParquetFooter, ParquetHandler, Snapshot, StorageHandler,
 };
 use futures::TryStreamExt;
 use rstest::rstest;
@@ -1013,9 +1013,9 @@ impl ParquetHandler for ControlledParquetHandler {
             Some(InjectedWriteError::Generic) => {
                 Err(KernelError::generic("injected checkpoint write failure"))
             }
-            Some(InjectedWriteError::AlreadyExists) => Err(KernelError::from(
-                KernelErrorCondition::FileAlreadyExists(location.to_string()),
-            )),
+            Some(InjectedWriteError::AlreadyExists) => {
+                Err(KernelError::file_already_exists(location))
+            }
             None => {
                 let size = size.unwrap();
                 self.written_files.lock().unwrap().push((location, size));

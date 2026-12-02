@@ -151,9 +151,9 @@ impl From<LogHistoryError> for crate::KernelError {
     /// Preserves typed cancellation and wraps other timestamp-conversion failures with context.
     fn from(e: LogHistoryError) -> Self {
         if e.is_cancelled() {
-            return crate::KernelError::from(KernelErrorCondition::Cancelled);
+            return crate::KernelError::cancelled();
         }
-        crate::KernelError::from(KernelErrorCondition::LogHistory(Box::new(e)))
+        crate::KernelError::from(Box::new(e))
     }
 }
 
@@ -163,10 +163,7 @@ mod tests {
     use crate::{KernelError, KernelErrorCondition};
 
     #[rstest::rstest]
-    #[case(
-        Some(crate::KernelError::from(crate::KernelErrorCondition::Cancelled)),
-        true
-    )]
+    #[case(Some(crate::KernelError::cancelled()), true)]
     #[case(Some(KernelError::generic("read failed")), false)]
     #[case(None, false)]
     fn conversion_preserves_cancellation(

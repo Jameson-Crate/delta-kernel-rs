@@ -40,9 +40,7 @@ use crate::schema::{
 };
 use crate::snapshot::IncrementalReplay;
 use crate::utils::require;
-use crate::{
-    Engine, FileMeta, KernelError, KernelErrorCondition, KernelResult, RowVisitor, Version,
-};
+use crate::{Engine, FileMeta, KernelError, KernelResult, RowVisitor, Version};
 
 static REPLAY_SCHEMA: LazyLock<SchemaRef> = lazy_schema_ref! {
     // size is the only Add leaf the visitor reads, and it is required, so its presence marks
@@ -226,10 +224,7 @@ impl LogSegment {
         };
         // A log with no checkpoint must start at version 0; a higher first version means a table
         // truncated without a checkpoint.
-        require!(
-            first.version == 0,
-            KernelError::from(KernelErrorCondition::MissingVersion(0))
-        );
+        require!(first.version == 0, KernelError::missing_version(0));
         let delta = self.replay_commits_into_crc_delta(
             engine,
             self.listed.ascending_commit_files.iter(),

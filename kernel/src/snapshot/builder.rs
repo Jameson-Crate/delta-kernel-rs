@@ -559,11 +559,10 @@ impl<Mode> SnapshotBuilder<Mode> {
 
         require!(
             requested_version.is_some() || !is_catalog_managed || max_catalog_version.is_some(),
-            KernelError::from(KernelErrorCondition::MaxCatalogVersion(
+            KernelError::max_catalog_version(
                 "Max catalog version is required when loading the latest catalog-managed snapshot. \
                  Use with_max_catalog_version()."
-                    .to_string()
-            ))
+            )
         );
         // A non-catalog-managed protocol cannot distinguish a downgrade from an ordinary filesystem
         // commit. Trust the caller's catalog bound without reading another protocol.
@@ -640,11 +639,8 @@ fn classify_log_segment_error(
             if matches!(kernel.condition(), KernelErrorCondition::EmptyLog)
                 && target_version.is_none() =>
         {
-            DeltaError::path_does_not_exist(
-                table_root,
-                Some(Box::new(KernelError::from(KernelErrorCondition::EmptyLog))),
-            )
-            .into()
+            DeltaError::path_does_not_exist(table_root, Some(Box::new(KernelError::empty_log())))
+                .into()
         }
         error => error,
     }
@@ -919,11 +915,7 @@ pub(super) mod tests {
         let error = SnapshotBuilder::new_for(&table_root)
             .build(engine.as_ref())
             .unwrap_err();
-        assert_path_does_not_exist(
-            &error,
-            &table_root,
-            &KernelError::from(KernelErrorCondition::EmptyLog),
-        );
+        assert_path_does_not_exist(&error, &table_root, &KernelError::empty_log());
 
         let events = reporter.events();
         let failure = events
@@ -1004,15 +996,11 @@ pub(super) mod tests {
         KernelError::invalid_table_location("")
     )]
     #[case::absent_file_url(absent_file_url, None, KernelError::invalid_table_location(""))]
-    #[case::empty_local_directory(
-        empty_local_directory,
-        None,
-        KernelError::from(crate::KernelErrorCondition::EmptyLog)
-    )]
+    #[case::empty_local_directory(empty_local_directory, None, KernelError::empty_log())]
     #[case::unparseable_last_checkpoint(
         unparseable_last_checkpoint,
         None,
-        KernelError::from(crate::KernelErrorCondition::EmptyLog)
+        KernelError::empty_log()
     )]
     fn build_reports_missing_table_as_path_does_not_exist(
         #[case] table_root: fn(&std::path::Path) -> String,

@@ -17,9 +17,7 @@ use crate::scan::{
 use crate::schema::{DataType, MetadataColumnSpec, SchemaRef, StructType};
 use crate::table_configuration::TableConfiguration;
 use crate::table_features::{ColumnMappingMode, TableFeature, get_any_level_column_physical_name};
-use crate::{
-    Error, KernelError, KernelErrorCondition, KernelResult, PredicateRef, Result, StructField,
-};
+use crate::{Error, KernelError, KernelResult, PredicateRef, Result, StructField};
 
 /// Resolved physical statistics schemas for a scan.
 ///
@@ -180,10 +178,10 @@ fn validate_metadata_columns<'a>(
     for metadata_column in logical_schema.metadata_columns() {
         // Ensure we don't have a metadata column with same name as a partition column
         if partition_columns.contains(metadata_column.name()) {
-            return Err(KernelError::from(KernelErrorCondition::Schema(format!(
+            return Err(KernelError::schema(format!(
                 "Metadata column names must not match partition columns: {}",
                 metadata_column.name()
-            ))));
+            )));
         }
         match metadata_column.get_metadata_column_spec() {
             Some(MetadataColumnSpec::RowIndex) => {
@@ -520,13 +518,11 @@ impl StateInfo {
                         if !logical_field.is_metadata_column()
                             && metadata_info.metadata_field_names.contains(&physical_name)
                         {
-                            return Err(Error::Kernel(KernelError::from(
-                                KernelErrorCondition::Schema(format!(
-                                    "Metadata column names must not match physical columns, but logical column '{}' has physical name '{}'",
-                                    logical_field.name(),
-                                    physical_name,
-                                )),
-                            )));
+                            return Err(Error::Kernel(KernelError::schema(format!(
+                                "Metadata column names must not match physical columns, but logical column '{}' has physical name '{}'",
+                                logical_field.name(),
+                                physical_name,
+                            ))));
                         }
                         last_physical_field = Some(physical_name);
                     }

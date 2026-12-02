@@ -16,9 +16,7 @@ use crate::engine_data::{FilteredRowVisitor, GetData, RowIndexIterator, TypedGet
 use crate::scan::get_transform_for_row;
 use crate::schema::{ColumnName, ColumnNamesAndTypes, DataType, Schema, SchemaRef};
 use crate::utils::require;
-use crate::{
-    Engine, EngineData, ExpressionRef, KernelError, KernelErrorCondition, KernelResult, Result,
-};
+use crate::{Engine, EngineData, ExpressionRef, KernelError, KernelResult, Result};
 
 /// Deletion-vector metadata used by an engine to materialize a selection vector.
 ///
@@ -200,10 +198,10 @@ impl<T> FilteredRowVisitor for ScanFileVisitor<'_, T> {
     ) -> KernelResult<()> {
         require!(
             getters.len() == 14,
-            KernelError::from(KernelErrorCondition::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of ScanFileVisitor getters: {}",
                 getters.len()
-            )))
+            ))
         );
         for row_index in rows {
             // Since path column is required, use it to detect presence of an Add action

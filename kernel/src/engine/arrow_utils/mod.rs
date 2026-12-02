@@ -1,6 +1,5 @@
 //! Some utilities for working with arrow data types
 
-use crate::KernelErrorCondition;
 pub(crate) mod apply_schema;
 pub(crate) mod file_type_validation;
 
@@ -138,8 +137,8 @@ struct MatchedParquetField<'p, 'k> {
 /// Create a [`crate::KernelErrorCondition::Arrow`] with a backtrace from the given message.
 #[internal_api]
 pub(crate) fn make_arrow_error(s: impl Into<String>) -> KernelError {
-    KernelError::from(KernelErrorCondition::Arrow(
-        crate::arrow::error::ArrowError::InvalidArgumentError(s.into()),
+    KernelError::from(crate::arrow::error::ArrowError::InvalidArgumentError(
+        s.into(),
     ))
     .with_backtrace()
 }
@@ -473,11 +472,11 @@ fn _count_cols(dt: &ArrowDataType) -> usize {
 /// not support.
 fn validate_parquet_variant(field: &ArrowField) -> KernelResult<()> {
     fn variant_parquet_error(field_name: &String) -> KernelError {
-        KernelError::from(KernelErrorCondition::Generic(format!(
+        KernelError::generic(format!(
             "The field {field_name} presumed to be of Variant type might be \
             shredded in the parquet file. The default engine does not support \
             shredded reads yet."
-        )))
+        ))
     }
     match field.data_type() {
         ArrowDataType::Struct(fields) => {
@@ -773,9 +772,9 @@ fn get_indices(
                         ));
                     }
                     Some(metadata_spec) => {
-                        return Err(KernelError::from(KernelErrorCondition::Generic(format!(
+                        return Err(KernelError::generic(format!(
                             "Metadata column {metadata_spec:?} is not supported by the default parquet reader"
-                        ))));
+                        )));
                     }
                     None if field.nullable => {
                         trace!("Inserting missing and nullable field: {}", field.name());
@@ -785,10 +784,10 @@ fn get_indices(
                         ));
                     }
                     None => {
-                        return Err(KernelError::from(KernelErrorCondition::Generic(format!(
+                        return Err(KernelError::generic(format!(
                             "Requested field not found in parquet schema, and field is not nullable: {}",
                             field.name()
-                        ))));
+                        )));
                     }
                 }
             }
@@ -1424,25 +1423,25 @@ fn decode_with_arrow_json<'a>(
         let consumed = decoder.decode(line.as_bytes())?;
         // did we fail to decode the whole line, or was the line partial
         if consumed != line.len() || decoder.has_partial_record() {
-            return Err(KernelError::from(KernelErrorCondition::Generic(format!(
+            return Err(KernelError::generic(format!(
                 "Malformed JSON: Multiple, partial, or 0 JSON objects on row {row_number}"
-            ))));
+            )));
         }
         // did we decode exactly one record
         if decoder.len() != row_number {
-            return Err(KernelError::from(KernelErrorCondition::Generic(format!(
+            return Err(KernelError::generic(format!(
                 "Malformed JSON: Multiple, partial, or 0 JSON objects on row {row_number}"
-            ))));
+            )));
         }
     }
     // Get the final batch out
     if let Some(batch) = decoder.flush()? {
         if batch.num_rows() != num_rows {
-            return Err(KernelError::from(KernelErrorCondition::Generic(format!(
+            return Err(KernelError::generic(format!(
                 "Unexpected number of rows decoded. Got {}, expected{}",
                 batch.num_rows(),
                 num_rows
-            ))));
+            )));
         }
         return Ok(batch.column(0).clone());
     }

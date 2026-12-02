@@ -11,8 +11,8 @@ use crate::engine::DelegatingEngine;
 use crate::engine::sync::SyncEngine;
 use crate::{
     CancellationTokenRef, Engine, EngineData, FileDataReadResultIterator, FileMeta, FileSize,
-    FileSlice, FilteredEngineData, JsonHandler, KernelError, KernelErrorCondition, KernelResult,
-    KernelResultIterator, ParquetFooter, ParquetHandler, PredicateRef, SchemaRef, StorageHandler,
+    FileSlice, FilteredEngineData, JsonHandler, KernelError, KernelResult, KernelResultIterator,
+    ParquetFooter, ParquetHandler, PredicateRef, SchemaRef, StorageHandler,
 };
 
 /// Read boundary observed by the recording handlers.
@@ -95,7 +95,7 @@ impl RecordingReads {
             std::thread::sleep(self.cancel_delay);
             self.token.cancel();
             if token.is_none() {
-                return Err(KernelError::from(KernelErrorCondition::Cancelled));
+                return Err(KernelError::cancelled());
             }
         }
         Ok(())

@@ -415,9 +415,7 @@ mod tests {
                 } => {
                     let error = match reason {
                         CrcReadFailureReason::NotFound => KernelError::file_not_found("crc"),
-                        CrcReadFailureReason::Cancelled => {
-                            KernelError::from(KernelErrorCondition::Cancelled)
-                        }
+                        CrcReadFailureReason::Cancelled => KernelError::cancelled(),
                         _ => KernelError::generic("read failed"),
                     };
                     let error = if backtraced {

@@ -11,7 +11,7 @@ use crate::arrow::datatypes::{DataType as ArrowDataType, Field as ArrowField, Ti
 use crate::engine::arrow_utils::make_arrow_error;
 use crate::schema::{DataType, MetadataKey, MetadataValue, StructField};
 use crate::utils::require;
-use crate::{KernelError, KernelErrorCondition, KernelResult};
+use crate::{KernelError, KernelResult};
 
 const DECIMAL_RADIX: i128 = 10;
 
@@ -236,9 +236,9 @@ impl EnsureDataTypes {
         if matches!(self.mode, ValidationMode::Full)
             && kernel_field_is_nullable != arrow_field_is_nullable
         {
-            Err(KernelError::from(KernelErrorCondition::Generic(format!(
+            Err(KernelError::generic(format!(
                 "{desc} has nullability {kernel_field_is_nullable} in kernel and {arrow_field_is_nullable} in arrow",
-            ))))
+            )))
         } else {
             Ok(())
         }
@@ -257,12 +257,12 @@ impl EnsureDataTypes {
         if matches!(self.mode, ValidationMode::Full)
             && !metadata_eq(&kernel_field.metadata, arrow_field.metadata())
         {
-            Err(KernelError::from(KernelErrorCondition::Generic(format!(
+            Err(KernelError::generic(format!(
                 "Field {} has metadata {:?} in kernel and {:?} in arrow",
                 kernel_field.name,
                 kernel_field.metadata,
                 arrow_field.metadata(),
-            ))))
+            )))
         } else {
             Ok(())
         }

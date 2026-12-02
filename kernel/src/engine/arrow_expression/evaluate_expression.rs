@@ -9,7 +9,6 @@ use itertools::Itertools;
 use tracing::warn;
 
 use super::timestamp_timezone::TimestampTimezone;
-use crate::KernelErrorCondition;
 use crate::arrow::array::types::*;
 use crate::arrow::array::{
     self as arrow_array, Array, ArrayBuilder, ArrayData, ArrayRef, AsArray, BooleanArray, Datum,
@@ -306,9 +305,9 @@ pub fn evaluate_expression(
         (Struct(fields, nullability), Some(DataType::Struct(output_schema))) => {
             evaluate_struct_expression(fields, batch, output_schema, nullability.as_ref())
         }
-        (Struct(..), dt) => Err(KernelError::from(KernelErrorCondition::Generic(format!(
+        (Struct(..), dt) => Err(KernelError::generic(format!(
             "Struct expression expects a DataType::Struct result, but got {dt:?}"
-        )))),
+        ))),
         (StructPatch(patch), Some(DataType::Struct(output_schema))) => {
             evaluate_struct_patch_expression(patch, batch, output_schema)
         }
@@ -431,9 +430,9 @@ pub fn evaluate_expression(
             let result = evaluate_map_to_struct(&map_arr, output_schema, timestamp_timezone)?;
             Ok(Arc::new(result) as ArrayRef)
         }
-        (MapToStruct(_), dt) => Err(KernelError::from(KernelErrorCondition::Generic(format!(
+        (MapToStruct(_), dt) => Err(KernelError::generic(format!(
             "MapToStruct expression requires a DataType::Struct result type, but got {dt:?}"
-        )))),
+        ))),
         (Cast(c), result_type) => {
             let input = evaluate_expression(&c.expr, batch, None)?;
             let output = evaluate_cast(c, &input)?;
@@ -1308,31 +1307,19 @@ fn parse_partition_scalar(
     }
     match prim {
         PrimitiveType::Date => {
-            let days = Date32Type::parse(raw).ok_or_else(|| {
-                KernelError::from(KernelErrorCondition::ParseError(
-                    raw.to_string(),
-                    DataType::Primitive(prim.clone()),
-                ))
-            })?;
+            let days = Date32Type::parse(raw)
+                .ok_or_else(|| KernelError::parse_error(raw, DataType::Primitive(prim.clone())))?;
             return Ok(Some(Scalar::Date(days)));
         }
         PrimitiveType::Timestamp => {
-            let micros = timestamp_timezone.parse_timestamp(raw).ok_or_else(|| {
-                KernelError::from(KernelErrorCondition::ParseError(
-                    raw.to_string(),
-                    DataType::Primitive(prim.clone()),
-                ))
-            })?;
+            let micros = timestamp_timezone
+                .parse_timestamp(raw)
+                .ok_or_else(|| KernelError::parse_error(raw, DataType::Primitive(prim.clone())))?;
             return Ok(Some(Scalar::Timestamp(micros)));
         }
         PrimitiveType::TimestampNtz => {
             let micros = string_to_datetime(&Utc, raw)
-                .map_err(|_| {
-                    KernelError::from(KernelErrorCondition::ParseError(
-                        raw.to_string(),
-                        DataType::Primitive(prim.clone()),
-                    ))
-                })?
+                .map_err(|_| KernelError::parse_error(raw, DataType::Primitive(prim.clone())))?
                 .timestamp_micros();
             return Ok(Some(Scalar::TimestampNtz(micros)));
         }

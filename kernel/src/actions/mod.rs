@@ -33,8 +33,7 @@ use crate::table_features::{
 use crate::table_properties::TableProperties;
 use crate::utils::{require, to_file_size};
 use crate::{
-    DeltaError, EngineData, Error, FileMeta, KernelError, KernelErrorCondition, KernelResult,
-    Result, RowVisitor as _,
+    DeltaError, EngineData, Error, FileMeta, KernelError, KernelResult, Result, RowVisitor as _,
 };
 #[cfg(feature = "adaptive-metadata-in-dev")]
 use crate::{Engine, Version, create_row};
@@ -415,10 +414,10 @@ impl Metadata {
         // Note: We don't have to look for nested metadata columns because that is already validated
         // when creating a StructType.
         if let Some(metadata_field) = schema.fields().find(|field| field.is_metadata_column()) {
-            return Err(KernelError::from(KernelErrorCondition::Schema(format!(
+            return Err(KernelError::schema(format!(
                 "Table schema must not contain metadata columns. Found metadata column: '{}'",
                 metadata_field.name
-            ))));
+            )));
         }
 
         Ok(Self {
@@ -685,15 +684,15 @@ impl Protocol {
     ) -> KernelResult<Self> {
         require!(
             min_reader_version >= MIN_VALID_RW_VERSION,
-            KernelError::from(KernelErrorCondition::InvalidProtocol(format!(
+            KernelError::invalid_protocol(format!(
                 "min_reader_version must be >= {MIN_VALID_RW_VERSION}, got {min_reader_version}"
-            )))
+            ))
         );
         require!(
             min_writer_version >= MIN_VALID_RW_VERSION,
-            KernelError::from(KernelErrorCondition::InvalidProtocol(format!(
+            KernelError::invalid_protocol(format!(
                 "min_writer_version must be >= {MIN_VALID_RW_VERSION}, got {min_writer_version}"
-            )))
+            ))
         );
 
         let reader_features = parse_features(reader_features);

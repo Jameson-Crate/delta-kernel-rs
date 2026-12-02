@@ -87,10 +87,7 @@ fn test_error_trait_bounds() {
 fn test_kernel_error_chain_survives_delta_error_extraction() {
     // GIVEN: a higher-level Kernel error wrapping a lower-level error and its foreign cause.
     let lower = KernelError::generic_err(io::Error::other("storage unavailable"));
-    let higher = KernelError::new(
-        KernelErrorCondition::MissingData("file statistics".into()),
-        Some(Box::new(lower)),
-    );
+    let higher = KernelError::missing_data("file statistics").with_source(lower);
     let expected_message = higher.to_string();
     let source_address = std::ptr::from_ref(higher.source().unwrap());
     let delta = DeltaError::path_does_not_exist("table", Some(Box::new(higher)));
@@ -163,17 +160,14 @@ fn test_backtrace_capture_policy_child() {
             .is_none()
     );
     assert!(
-        KernelError::from(KernelErrorCondition::IOError(io::Error::other("read")))
+        KernelError::from(io::Error::other("read"))
             .backtrace()
             .is_none()
     );
 
     // WHEN: a caller requests capture repeatedly on an error carrying a diagnostic cause.
     let source = KernelError::generic_err(io::Error::other("storage failure"));
-    let error = KernelError::new(
-        KernelErrorCondition::FileNotFound("missing.parquet".into()),
-        Some(Box::new(source)),
-    );
+    let error = KernelError::file_not_found("missing.parquet").with_source(source);
     let source_address = std::ptr::from_ref(error.source().unwrap());
     let error = error.with_backtrace();
     let trace_address = error.backtrace().map(std::ptr::from_ref);

@@ -153,9 +153,7 @@ impl CommitRange {
     ) -> KernelResult<impl KernelResultIterator<ParsedLogPath> + use<>> {
         require!(
             self.supports_commit_files,
-            KernelError::from(KernelErrorCondition::CommitRange(
-                "Commit file iteration is not supported for this range".to_string()
-            ))
+            KernelError::commit_range("Commit file iteration is not supported for this range")
         );
         Ok(CommitFileIterator {
             files: self.commit_files.clone().into_iter(),
@@ -198,40 +196,34 @@ impl CommitRange {
     ) -> Result<impl Iterator<Item = Result<CommitAction>> + Send + use<>> {
         require!(
             self.supports_commit_actions,
-            Error::Kernel(KernelError::from(KernelErrorCondition::CommitRange(
-                "Commit action iteration is not supported for this range".to_string()
-            )))
+            Error::Kernel(KernelError::commit_range(
+                "Commit action iteration is not supported for this range"
+            ))
         );
         if actions.is_empty() {
-            return Err(Error::Kernel(KernelError::from(
-                KernelErrorCondition::CommitRange(
-                    "at least one DeltaAction must be requested".to_string(),
-                ),
+            return Err(Error::Kernel(KernelError::commit_range(
+                "at least one DeltaAction must be requested",
             )));
         }
 
         let (latest_protocol, latest_metadata) = match &start_snapshot {
             Some(snapshot) => {
                 if snapshot.table_root() != &self.table_root {
-                    return Err(Error::Kernel(KernelError::from(
-                        KernelErrorCondition::CommitRange(format!(
-                            "snapshot table root ({}) does not match commit range table root ({})",
-                            snapshot.table_root(),
-                            self.table_root,
-                        )),
-                    )));
+                    return Err(Error::Kernel(KernelError::commit_range(format!(
+                        "snapshot table root ({}) does not match commit range table root ({})",
+                        snapshot.table_root(),
+                        self.table_root,
+                    ))));
                 }
                 let (anchor_version, anchor_name) = match self.commit_ordering {
                     CommitOrdering::AscendingOrder => (self.start_version, "start_version"),
                     CommitOrdering::DescendingOrder => (self.end_version, "end_version"),
                 };
                 if snapshot.version() != anchor_version {
-                    return Err(Error::Kernel(KernelError::from(
-                        KernelErrorCondition::CommitRange(format!(
-                            "snapshot version {} does not match {anchor_name} ({anchor_version})",
-                            snapshot.version(),
-                        )),
-                    )));
+                    return Err(Error::Kernel(KernelError::commit_range(format!(
+                        "snapshot version {} does not match {anchor_name} ({anchor_version})",
+                        snapshot.version(),
+                    ))));
                 }
                 let table_config = snapshot.table_configuration();
                 table_config.ensure_operation_supported(Operation::Scan)?;
@@ -302,12 +294,9 @@ impl CommitFileIterator {
         let expected = self.expected_version?;
         (self.fail_on_data_loss && expected != observed).then(|| {
             if expected == self.start_version {
-                KernelError::from(KernelErrorCondition::StartVersionNotFound {
-                    requested: self.start_version,
-                    earliest: observed,
-                })
+                KernelError::start_version_not_found(self.start_version, observed)
             } else {
-                KernelError::from(KernelErrorCondition::MissingVersion(expected))
+                KernelError::missing_version(expected)
             }
         })
     }
@@ -1596,18 +1585,18 @@ mod tests {
     #[case::contiguous(&[5, 6, 7], 5, Some(7), &[5, 6, 7], &[5, 6, 7], None)]
     #[case::missing_start(
         &[6, 7], 5, Some(7), &[6, 7], &[],
-        Some(KernelError::from(crate::KernelErrorCondition::StartVersionNotFound { requested: 5, earliest: 6 })),
+        Some(KernelError::start_version_not_found(5, 6)),
     )]
     #[case::missing_interior(
-        &[5, 7], 5, Some(7), &[5, 7], &[5], Some(KernelError::from(crate::KernelErrorCondition::MissingVersion(6))),
+        &[5, 7], 5, Some(7), &[5, 7], &[5], Some(KernelError::missing_version(6)),
     )]
     #[case::proven_missing_tail(
-        &[5, 6, 8], 5, Some(7), &[5, 6], &[5, 6], Some(KernelError::from(crate::KernelErrorCondition::MissingVersion(7))),
+        &[5, 6, 8], 5, Some(7), &[5, 6], &[5, 6], Some(KernelError::missing_version(7)),
     )]
     #[case::unproven_missing_tail(&[5, 6], 5, Some(7), &[5, 6], &[5, 6], None)]
     #[case::only_beyond_end(
         &[8], 5, Some(7), &[], &[],
-        Some(KernelError::from(crate::KernelErrorCondition::StartVersionNotFound { requested: 5, earliest: 8 })),
+        Some(KernelError::start_version_not_found(5, 8)),
     )]
     #[case::empty_table_bounded(&[], 5, Some(7), &[], &[], None)]
     #[case::empty_table_unbounded(&[], 5, None, &[], &[], None)]
@@ -1619,15 +1608,15 @@ mod tests {
     #[case::reversed_empty(&[6], 7, Some(5), &[], &[], None)]
     #[case::reversed_start_missing(
         &[8], 7, Some(5), &[], &[],
-        Some(KernelError::from(crate::KernelErrorCondition::StartVersionNotFound { requested: 7, earliest: 8 })),
+        Some(KernelError::start_version_not_found(7, 8)),
     )]
     #[case::gap_beyond_complete_range(&[5, 6, 7, 9], 5, Some(7), &[5, 6, 7], &[5, 6, 7], None)]
     #[case::unbounded_interior(
-        &[5, 6, 8, 9], 5, None, &[5, 6, 8, 9], &[5, 6], Some(KernelError::from(crate::KernelErrorCondition::MissingVersion(7))),
+        &[5, 6, 8, 9], 5, None, &[5, 6, 8, 9], &[5, 6], Some(KernelError::missing_version(7)),
     )]
     #[case::unbounded_missing_start(
         &[7, 8], 5, None, &[7, 8], &[],
-        Some(KernelError::from(crate::KernelErrorCondition::StartVersionNotFound { requested: 5, earliest: 7 })),
+        Some(KernelError::start_version_not_found(5, 7)),
     )]
     #[case::maximum_version(&[Version::MAX], Version::MAX, None, &[Version::MAX], &[Version::MAX], None)]
     #[tokio::test]

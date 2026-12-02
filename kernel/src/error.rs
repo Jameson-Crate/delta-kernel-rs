@@ -253,10 +253,7 @@ impl From<SnapshotHintError> for KernelError {
 /// use std::error::Error as _;
 ///
 /// let cause = KernelError::file_not_found("part.parquet");
-/// let error = KernelError::new(
-///     KernelErrorCondition::MissingData("file statistics".into()),
-///     Some(Box::new(cause)),
-/// );
+/// let error = KernelError::missing_data("file statistics").with_source(cause);
 /// assert!(matches!(error.condition(), KernelErrorCondition::MissingData(_)));
 /// assert!(error.source().unwrap().is::<KernelError>());
 /// ```
@@ -735,6 +732,11 @@ impl KernelError {
         Self::from(KernelErrorCondition::Extract(type_name, message))
     }
 
+    /// Reports a failure while writing a checkpoint.
+    pub fn checkpoint_write(msg: impl ToString) -> Self {
+        KernelError::from(KernelErrorCondition::CheckpointWrite(msg.to_string()))
+    }
+
     /// Attaches a diagnostic cause, replacing any explicitly attached source.
     ///
     /// Preserves the condition and any captured backtrace. This cause takes precedence over
@@ -881,28 +883,6 @@ impl KernelError {
             version.into(),
         ))
     }
-    pub(crate) fn change_data_feed_incompatible_schema(
-        expected: &StructType,
-        actual: &StructType,
-    ) -> Self {
-        KernelError::from(KernelErrorCondition::ChangeDataFeedIncompatibleSchema(
-            expected.to_string(),
-            actual.to_string(),
-        ))
-    }
-
-    /// Creates an incompatible-schema error that identifies the version of `actual`.
-    pub(crate) fn change_data_feed_incompatible_schema_at_version(
-        expected: &StructType,
-        actual: &StructType,
-        version: Version,
-    ) -> Self {
-        KernelError::from(KernelErrorCondition::ChangeDataFeedIncompatibleSchema(
-            expected.to_string(),
-            format!("schema at version {version}: {actual}"),
-        ))
-    }
-
     /// Reports invalid checkpoint files.
     pub fn invalid_checkpoint(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::InvalidCheckpoint(msg.to_string()))
@@ -944,6 +924,28 @@ impl KernelError {
         self
     }
 
+    pub(crate) fn change_data_feed_incompatible_schema(
+        expected: &StructType,
+        actual: &StructType,
+    ) -> Self {
+        KernelError::from(KernelErrorCondition::ChangeDataFeedIncompatibleSchema(
+            expected.to_string(),
+            actual.to_string(),
+        ))
+    }
+
+    /// Creates an incompatible-schema error that identifies the version of `actual`.
+    pub(crate) fn change_data_feed_incompatible_schema_at_version(
+        expected: &StructType,
+        actual: &StructType,
+        version: Version,
+    ) -> Self {
+        KernelError::from(KernelErrorCondition::ChangeDataFeedIncompatibleSchema(
+            expected.to_string(),
+            format!("schema at version {version}: {actual}"),
+        ))
+    }
+
     /// Extracts a log-history condition only when no attached diagnostics would be lost.
     pub(crate) fn try_into_log_history_error(
         self,
@@ -972,11 +974,6 @@ impl KernelError {
         actual: impl Into<String>,
     ) -> Self {
         ScalarConversionError::new(expected, actual).into()
-    }
-
-    /// Reports a failure while writing a checkpoint.
-    pub fn checkpoint_write(msg: impl ToString) -> Self {
-        KernelError::from(KernelErrorCondition::CheckpointWrite(msg.to_string()))
     }
 }
 
@@ -1099,13 +1096,9 @@ mod tests {
     #[test]
     fn scalar_path_context_preserves_diagnostics() {
         // GIVEN: a scalar conversion failure with a cause and a captured backtrace.
-        let error = KernelError::new(
-            KernelErrorCondition::ScalarConversion(super::ScalarConversionError::new(
-                "long", "string",
-            )),
-            Some(Box::new(io::Error::other("decoder failed"))),
-        )
-        .with_test_backtrace(Box::new(Backtrace::force_capture()));
+        let error = KernelError::scalar_conversion("long", "string")
+            .with_source(io::Error::other("decoder failed"))
+            .with_test_backtrace(Box::new(Backtrace::force_capture()));
         let source = std::ptr::from_ref(error.source().unwrap());
         let backtrace = std::ptr::from_ref(error.backtrace().unwrap());
 

@@ -281,8 +281,7 @@ fn compaction_maps_missing_file_errors(
     impl PlanExecutor for MissingFileExecutor {
         fn execute_op(&self, op: Operation) -> KernelResult<PlanResult> {
             assert!(matches!(op, Operation::QueryPlan(_)));
-            let error = KernelError::from(KernelErrorCondition::FileNotFound(self.path.clone()))
-                .with_backtrace();
+            let error = KernelError::file_not_found(self.path.clone()).with_backtrace();
             if self.lazy {
                 Ok(PlanResult::Data(Box::new(std::iter::once(Err(error)))))
             } else {

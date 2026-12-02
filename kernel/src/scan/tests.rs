@@ -463,9 +463,7 @@ fn column_lookup_catalog_metadata(
 #[case::resolved_path(vec!["id"])]
 fn lookup_classification_preserves_unrelated_kernel_errors(#[case] path: Vec<&str>) {
     let schema = schema! { nullable "id": LONG };
-    let source = KernelError::from(KernelErrorCondition::Schema(
-        "missing mapping annotation".into(),
-    ));
+    let source = KernelError::schema("missing mapping annotation");
     let error = column_lookup_error(source, &schema, &ColumnName::new(path), false);
     assert!(matches!(
         &(error),

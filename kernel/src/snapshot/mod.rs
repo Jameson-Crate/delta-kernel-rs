@@ -209,9 +209,7 @@ impl std::fmt::Debug for Snapshot {
 /// could not yield a writable CRC. `reason` completes the sentence "Cannot resolve a CRC to write:
 /// ...".
 fn unresolved_crc(reason: &str) -> KernelError {
-    KernelError::from(KernelErrorCondition::ChecksumWriteUnsupported(format!(
-        "Cannot resolve a CRC to write: {reason}"
-    )))
+    KernelError::checksum_write_unsupported(format!("Cannot resolve a CRC to write: {reason}"))
 }
 
 /// Table configuration, validated [`SnapshotCrc`], and (under AMT) checkpoint-action resolution
@@ -643,15 +641,13 @@ impl Snapshot {
         let (metadata, protocol) = match (metadata, protocol) {
             (Some(metadata), Some(protocol)) => (metadata, protocol),
             (None, Some(_)) => {
-                return fail(KernelError::from(KernelErrorCondition::MissingMetadata));
+                return fail(KernelError::missing_metadata());
             }
             (Some(_), None) => {
-                return fail(KernelError::from(KernelErrorCondition::MissingProtocol));
+                return fail(KernelError::missing_protocol());
             }
             (None, None) => {
-                return fail(KernelError::from(
-                    KernelErrorCondition::MissingMetadataAndProtocol,
-                ));
+                return fail(KernelError::missing_metadata_and_protocol());
             }
         };
         emit_protocol_metadata_load(metric_context, source, pm_start.elapsed());
@@ -1516,9 +1512,7 @@ impl Snapshot {
                     commit_file_meta.read_ict_and_last_manifest_commit(engine)?
                 }
                 None => {
-                    return Err(KernelError::from(KernelErrorCondition::MissingVersion(
-                        self.version(),
-                    )));
+                    return Err(KernelError::missing_version(self.version()));
                 }
             };
         // A concurrent caller may win the race to fill the cell; both read the same file.
@@ -1565,12 +1559,9 @@ impl Snapshot {
             .as_ref()
             .ok_or_else(|| {
                 if !self.log_segment.has_complete_original_commits() {
-                    KernelError::from(KernelErrorCondition::OriginalCommitsUnavailable {
-                        start_version: self.version(),
-                        end_version: self.version(),
-                    })
+                    KernelError::original_commits_unavailable(self.version(), self.version())
                 } else {
-                    KernelError::from(KernelErrorCondition::MissingVersion(self.version()))
+                    KernelError::missing_version(self.version())
                 }
             })
     }

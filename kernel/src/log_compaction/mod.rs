@@ -131,9 +131,7 @@ impl Snapshot {
                 if let Some(last) = commits_to_compact.last()
                     && last.version < end_version
                 {
-                    return Err(KernelError::from(KernelErrorCondition::MissingVersion(
-                        last.version + 1,
-                    )));
+                    return Err(KernelError::missing_version(last.version + 1));
                 }
                 LogSegment::try_new(
                     LogSegmentFiles {

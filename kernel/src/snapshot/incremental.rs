@@ -16,7 +16,7 @@ use crate::metrics::{
 };
 use crate::path::ParsedLogPath;
 use crate::table_configuration::TableConfiguration;
-use crate::{Engine, KernelError, KernelErrorCondition, Result, Version};
+use crate::{Engine, KernelError, Result, Version};
 
 /// The assembled outcome of the listing phase of an incremental update. Listing/assembly
 /// failures surface as `Err` from [`Snapshot::build_new_segment`], not a variant here.
@@ -179,10 +179,10 @@ impl Snapshot {
             }
             // Case B: incremental path only moves forward.
             if requested_version < existing_snapshot_version {
-                return Err(KernelError::from(KernelErrorCondition::Generic(format!(
+                return Err(KernelError::generic(format!(
                     "Requested snapshot version {requested_version} is older than snapshot \
                     hint version {existing_snapshot_version}"
-                )))
+                ))
                 .into());
             }
         } else {
@@ -429,10 +429,7 @@ impl Snapshot {
                 // Case C.1: caller requested a specific version (necessarily >
                 // existing_snapshot_version since cases A and B were handled above), but
                 // no such commit exists in the log.
-                Some(_) => Err(KernelError::from(KernelErrorCondition::MissingVersion(
-                    existing_snapshot_version + 1,
-                ))
-                .into()),
+                Some(_) => Err(KernelError::missing_version(existing_snapshot_version + 1).into()),
                 // Case C.2: no new commits and no explicit target; latest is existing.
                 // TODO(#3845): Define publication refresh when cached versions are not listed.
                 None => Ok(NewSegment::Unchanged),
@@ -942,11 +939,8 @@ mod tests {
             last_modified: 1234567890,
             size: 100,
         };
-        let parsed_path = ParsedLogPath::new(file_meta).ok_or_else(|| {
-            KernelError::from(KernelErrorCondition::Generic(
-                "Failed to parse log path".to_string(),
-            ))
-        })?;
+        let parsed_path = ParsedLogPath::new(file_meta)
+            .ok_or_else(|| KernelError::generic("Failed to parse log path"))?;
         let log_tail = vec![parsed_path];
 
         let new_snapshot = Snapshot::try_new_from(

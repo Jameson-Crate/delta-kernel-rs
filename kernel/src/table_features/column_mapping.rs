@@ -19,7 +19,7 @@ use crate::schema::{
 };
 use crate::table_properties::{COLUMN_MAPPING_MODE, TableProperties};
 use crate::transforms::{SchemaTransform, transform_output_type};
-use crate::{KernelError, KernelErrorCondition, KernelResult};
+use crate::{KernelError, KernelResult};
 
 /// Modes of column mapping a table can be in
 #[derive(Debug, Display, EnumString, Serialize, Deserialize, Copy, Clone, PartialEq, Eq)]
@@ -970,18 +970,18 @@ pub(crate) fn get_any_level_column_physical_name(
             }
             if column_mapping_mode != ColumnMappingMode::None {
                 if !field.has_physical_name_annotation() {
-                    return Err(KernelError::from(KernelErrorCondition::Schema(format!(
+                    return Err(KernelError::schema(format!(
                         "Column mapping is enabled but field '{}' lacks the {} annotation",
                         field.name,
                         ColumnMetadataKey::ColumnMappingPhysicalName.as_ref()
-                    ))));
+                    )));
                 }
                 if !field.has_id_annotation() {
-                    return Err(KernelError::from(KernelErrorCondition::Schema(format!(
+                    return Err(KernelError::schema(format!(
                         "Column mapping is enabled but field '{}' lacks the {} annotation",
                         field.name,
                         ColumnMetadataKey::ColumnMappingId.as_ref()
-                    ))));
+                    )));
                 }
             }
 

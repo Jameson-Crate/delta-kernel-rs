@@ -489,8 +489,8 @@ impl ScanLogReplayProcessor {
         state: SerializableScanState,
     ) -> KernelResult<Self> {
         // Deserialize internal state from json
-        let internal_state: InternalScanState = serde_json::from_slice(&state.internal_state_blob)
-            .map_err(|error| KernelError::from(KernelErrorCondition::MalformedJson(error)))?;
+        let internal_state: InternalScanState =
+            serde_json::from_slice(&state.internal_state_blob).map_err(KernelError::from)?;
         if let Some(schemas) = &internal_state.physical_stats_schemas {
             schemas.validate()?;
         }
@@ -830,10 +830,10 @@ impl<D: Deduplicator> RowVisitor for AddRemoveDedupVisitor<'_, D> {
         let expected_getters = if is_log_batch { 12 } else { 8 };
         require!(
             getters.len() == expected_getters,
-            KernelError::from(KernelErrorCondition::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of AddRemoveDedupVisitor getters: {}",
                 getters.len()
-            )))
+            ))
         );
 
         for row in 0..row_count {
@@ -1413,10 +1413,7 @@ mod tests {
         fn evaluate(&self, batch: &dyn EngineData) -> KernelResult<Box<dyn EngineData>> {
             std::thread::sleep(self.delay);
             if self.calls.fetch_add(1, Ordering::Relaxed) == 0 {
-                Err(KernelError::from(KernelErrorCondition::ParseError(
-                    "retry".to_string(),
-                    DataType::STRING,
-                )))
+                Err(KernelError::parse_error("retry", DataType::STRING))
             } else {
                 self.inner.evaluate(batch)
             }

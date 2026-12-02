@@ -5,7 +5,7 @@ use url::Url;
 use super::{Crc, FileStatsState};
 use crate::table_properties::ENABLE_IN_COMMIT_TIMESTAMPS;
 use crate::utils::require;
-use crate::{Engine, KernelError, KernelErrorCondition, KernelResult};
+use crate::{Engine, KernelError, KernelResult};
 
 /// Serialize and write a CRC file to storage.
 ///
@@ -22,16 +22,13 @@ use crate::{Engine, KernelError, KernelErrorCondition, KernelResult};
 pub(crate) fn try_write_crc_file(engine: &dyn Engine, path: &Url, crc: &Crc) -> KernelResult<u64> {
     require!(
         crc.file_stats_state.is_complete(),
-        KernelError::from(KernelErrorCondition::ChecksumWriteUnsupported(
-            match &crc.file_stats_state {
-                FileStatsState::Indeterminate {
-                    unsupported_operation: Some(operation),
-                } => format!(
-                    "Cannot write CRC file incrementally: unsupported operation {operation:?}"
-                ),
-                _ => "Cannot write CRC file with Indeterminate file stats".to_string(),
-            }
-        ))
+        KernelError::checksum_write_unsupported(match &crc.file_stats_state {
+            FileStatsState::Indeterminate {
+                unsupported_operation: Some(operation),
+            } =>
+                format!("Cannot write CRC file incrementally: unsupported operation {operation:?}"),
+            _ => "Cannot write CRC file with Indeterminate file stats".to_string(),
+        })
     );
     // If ICT is enabled, the CRC must carry an ICT value.
     let ict_enabled = crc
@@ -42,10 +39,9 @@ pub(crate) fn try_write_crc_file(engine: &dyn Engine, path: &Url, crc: &Crc) -> 
     let ict_value_present = crc.in_commit_timestamp_opt.is_some();
     require!(
         !ict_enabled || ict_value_present,
-        KernelError::from(KernelErrorCondition::ChecksumWriteUnsupported(
+        KernelError::checksum_write_unsupported(
             "Cannot write CRC file: In-Commit Timestamps enabled but inCommitTimestampOpt is absent"
-                .to_string()
-        ))
+        )
     );
     let data = serde_json::to_vec(crc)?;
     let bytes_written = data.len() as u64;
