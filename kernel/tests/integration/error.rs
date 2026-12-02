@@ -195,25 +195,18 @@ fn test_backtrace_capture_policy_child() {
         assert_eq!(message, "File not found: missing.parquet");
     }
 
-    // THEN: existing convenience constructors and foreign conversions keep selective capture.
-    assert_eq!(
-        KernelError::missing_column("column").backtrace().is_some(),
-        enabled
-    );
-    assert_eq!(
-        KernelError::internal_error("bug").backtrace().is_some(),
-        enabled
-    );
-    assert_eq!(
+    // THEN: constructors and foreign conversions never request capture, even when enabled.
+    assert!(KernelError::missing_column("column").backtrace().is_none());
+    assert!(KernelError::internal_error("bug").backtrace().is_none());
+    assert!(
         KernelError::from(io::Error::other("read"))
             .backtrace()
-            .is_some(),
-        enabled
+            .is_none()
     );
     let json = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
-    assert_eq!(KernelError::from(json).backtrace().is_some(), enabled);
+    assert!(KernelError::from(json).backtrace().is_none());
     let arrow = delta_kernel::arrow::error::ArrowError::ComputeError("compute".into());
-    assert_eq!(KernelError::from(arrow).backtrace().is_some(), enabled);
+    assert!(KernelError::from(arrow).backtrace().is_none());
 
     // WHEN: the captured Kernel error is wrapped and recovered through a Delta error.
     let delta = DeltaError::path_does_not_exist("table", Some(Box::new(error)));
@@ -222,6 +215,13 @@ fn test_backtrace_capture_policy_child() {
     // THEN: recovery retains both the captured trace and the original cause.
     assert_eq!(recovered.backtrace().map(std::ptr::from_ref), trace_address);
     assert!(std::ptr::eq(recovered.source().unwrap(), source_address));
+    let recovered = recovered.with_source(io::Error::other("replacement cause"));
+    assert_eq!(recovered.backtrace().map(std::ptr::from_ref), trace_address);
+    assert_eq!(recovered.source().unwrap().to_string(), "replacement cause");
+    assert!(matches!(
+        recovered.condition(),
+        KernelErrorCondition::FileNotFound(_)
+    ));
 }
 
 #[test]
@@ -237,4 +237,25 @@ fn test_explicit_source_preserves_typed_condition_payload() {
         panic!("expected GenericError");
     };
     assert_eq!(source.to_string(), "typed cause");
+}
+
+#[test]
+fn test_with_source_preserves_condition_and_replaces_explicit_cause() {
+    // GIVEN: an error with a typed payload and an explicitly attached cause.
+    let error = KernelError::missing_version(7).with_source(io::Error::other("first cause"));
+
+    // WHEN: another diagnostic cause is attached.
+    let error = error.with_source(io::Error::other("replacement cause"));
+
+    // THEN: the condition and message are unchanged, and the new cause is exposed.
+    assert!(matches!(
+        error.condition(),
+        KernelErrorCondition::MissingVersion(7)
+    ));
+    assert_eq!(error.source().unwrap().to_string(), "replacement cause");
+    assert_eq!(
+        error.to_string(),
+        "Table version 7 is missing or unavailable for this log operation."
+    );
+    assert!(error.backtrace().is_none());
 }

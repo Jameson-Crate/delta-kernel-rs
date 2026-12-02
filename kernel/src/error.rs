@@ -244,8 +244,8 @@ impl From<SnapshotHintError> for KernelError {
 /// A Kernel implementation failure with its condition and diagnostic information.
 ///
 /// Match on [`Self::condition`] to inspect typed payloads independently of backtraces. Use
-/// [`std::error::Error::source`] to inspect causes. Construction does not capture a backtrace
-/// unless the chosen convenience constructor requests one through [`Self::with_backtrace`].
+/// [`std::error::Error::source`] to inspect causes. Constructors and conversions do not capture
+/// backtraces. Call [`Self::with_backtrace`] to request capture explicitly.
 /// [`std::fmt::Display`] renders the condition's message and appends any captured backtrace.
 ///
 /// ```
@@ -618,50 +618,190 @@ impl KernelError {
         self.backtrace.as_deref()
     }
 
+    /// Creates a [`KernelErrorCondition::CommitRange`] error without capturing a backtrace.
+    pub fn commit_range(message: impl ToString) -> Self {
+        Self::from(KernelErrorCondition::CommitRange(message.to_string()))
+    }
+
+    /// Creates a [`KernelErrorCondition::MaxCatalogVersion`] error without capturing a backtrace.
+    pub fn max_catalog_version(message: impl ToString) -> Self {
+        Self::from(KernelErrorCondition::MaxCatalogVersion(message.to_string()))
+    }
+
+    /// Creates a [`KernelErrorCondition::FileAlreadyExists`] error without capturing a backtrace.
+    pub fn file_already_exists(message: impl ToString) -> Self {
+        Self::from(KernelErrorCondition::FileAlreadyExists(message.to_string()))
+    }
+
+    /// Creates a [`KernelErrorCondition::TableAlreadyExistsAtPath`] error without capturing a
+    /// backtrace.
+    pub fn table_already_exists_at_path(message: impl ToString) -> Self {
+        Self::from(KernelErrorCondition::TableAlreadyExistsAtPath(
+            message.to_string(),
+        ))
+    }
+
+    /// Creates a [`KernelErrorCondition::InvalidSelectionVector`] error without capturing a
+    /// backtrace.
+    pub fn invalid_selection_vector(message: impl ToString) -> Self {
+        Self::from(KernelErrorCondition::InvalidSelectionVector(
+            message.to_string(),
+        ))
+    }
+
+    /// Creates a [`KernelErrorCondition::ChecksumWriteUnsupported`] error without capturing a
+    /// backtrace.
+    pub fn checksum_write_unsupported(message: impl ToString) -> Self {
+        Self::from(KernelErrorCondition::ChecksumWriteUnsupported(
+            message.to_string(),
+        ))
+    }
+
+    /// Creates a [`KernelErrorCondition::EmptyLog`] error without capturing a backtrace.
+    pub fn empty_log() -> Self {
+        Self::from(KernelErrorCondition::EmptyLog)
+    }
+
+    /// Creates a [`KernelErrorCondition::MissingMetadata`] error without capturing a backtrace.
+    pub fn missing_metadata() -> Self {
+        Self::from(KernelErrorCondition::MissingMetadata)
+    }
+
+    /// Creates a [`KernelErrorCondition::MissingProtocol`] error without capturing a backtrace.
+    pub fn missing_protocol() -> Self {
+        Self::from(KernelErrorCondition::MissingProtocol)
+    }
+
+    /// Creates a [`KernelErrorCondition::MissingMetadataAndProtocol`] error without capturing a
+    /// backtrace.
+    pub fn missing_metadata_and_protocol() -> Self {
+        Self::from(KernelErrorCondition::MissingMetadataAndProtocol)
+    }
+
+    /// Creates a [`KernelErrorCondition::Cancelled`] error without capturing a backtrace.
+    pub fn cancelled() -> Self {
+        Self::from(KernelErrorCondition::Cancelled)
+    }
+
+    /// Creates a [`KernelErrorCondition::MissingVersion`] error for the given version.
+    pub fn missing_version(version: Version) -> Self {
+        Self::from(KernelErrorCondition::MissingVersion(version))
+    }
+
+    /// Creates a [`KernelErrorCondition::UnpublishedVersion`] error for the given version.
+    pub fn unpublished_version(version: Version) -> Self {
+        Self::from(KernelErrorCondition::UnpublishedVersion(version))
+    }
+
+    /// Creates a [`KernelErrorCondition::OriginalCommitsUnavailable`] error with the supplied
+    /// versions.
+    pub fn original_commits_unavailable(start_version: Version, end_version: Version) -> Self {
+        Self::from(KernelErrorCondition::OriginalCommitsUnavailable {
+            start_version,
+            end_version,
+        })
+    }
+
+    /// Creates a [`KernelErrorCondition::StartVersionNotFound`] error with the supplied versions.
+    pub fn start_version_not_found(requested: Version, earliest: Version) -> Self {
+        Self::from(KernelErrorCondition::StartVersionNotFound {
+            requested,
+            earliest,
+        })
+    }
+
+    /// Creates a [`KernelErrorCondition::LogTailVersionsNotContiguous`] error with the supplied
+    /// versions.
+    pub fn log_tail_versions_not_contiguous(
+        first_version: Version,
+        second_version: Version,
+    ) -> Self {
+        Self::from(KernelErrorCondition::LogTailVersionsNotContiguous {
+            first_version,
+            second_version,
+        })
+    }
+
+    /// Creates a parse error for a value that cannot be represented by the requested type.
+    pub fn parse_error(value: impl ToString, data_type: DataType) -> Self {
+        Self::from(KernelErrorCondition::ParseError(
+            value.to_string(),
+            data_type,
+        ))
+    }
+
+    /// Creates an extraction error identifying the expected type and the failure.
+    pub fn extract(type_name: &'static str, message: &'static str) -> Self {
+        Self::from(KernelErrorCondition::Extract(type_name, message))
+    }
+
+    /// Attaches a diagnostic cause, replacing any explicitly attached source.
+    ///
+    /// Preserves the condition and any captured backtrace. This cause takes precedence over
+    /// the condition's source without replacing the condition's typed payload.
+    #[must_use]
+    pub fn with_source(mut self, source: impl Into<BoxedError>) -> Self {
+        self.source = Some(source.into());
+        self
+    }
+
+    /// Wraps a diagnostic error in a generic condition.
     pub fn generic_err(source: impl Into<BoxedError>) -> Self {
         KernelError::from(KernelErrorCondition::GenericError {
             source: source.into(),
         })
     }
+    /// Creates a generic failure with the supplied message.
     pub fn generic(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::Generic(msg.to_string()))
     }
+    /// Reports a file that could not be found.
     pub fn file_not_found(path: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::FileNotFound(path.to_string()))
     }
+    /// Creates a missing-column error without capturing a backtrace.
     pub fn missing_column(name: impl ToString) -> Self {
-        KernelError::from(KernelErrorCondition::MissingColumn(name.to_string())).with_backtrace()
+        KernelError::from(KernelErrorCondition::MissingColumn(name.to_string()))
     }
+    /// Reports a column whose type differs from the expected type.
     pub fn unexpected_column_type(name: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::UnexpectedColumnType(name.to_string()))
     }
+    /// Reports invalid connector-provided partition values.
     pub fn invalid_partition_values(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::InvalidPartitionValues(
             msg.to_string(),
         ))
     }
+    /// Reports data that was expected but absent.
     pub fn missing_data(name: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::MissingData(name.to_string()))
     }
+    /// Reports a failure while processing a deletion vector.
     pub fn deletion_vector(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::DeletionVector(msg.to_string()))
     }
+    /// Reports engine data that cannot be converted to the requested type.
     pub fn engine_data_type(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::EngineDataType(msg.to_string()))
     }
+    /// Reports an executor task that failed to join.
     pub fn join_failure(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::JoinFailure(msg.to_string()))
     }
+    /// Reports a location that cannot be used as a table root.
     pub fn invalid_table_location(location: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::InvalidTableLocation(
             location.to_string(),
         ))
     }
+    /// Reports an invalid column mapping mode.
     pub fn invalid_column_mapping_mode(mode: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::InvalidColumnMappingMode(
             mode.to_string(),
         ))
     }
+    /// Reports an invalid decimal precision or scale.
     pub fn invalid_decimal(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::InvalidDecimal(msg.to_string()))
     }
@@ -682,43 +822,52 @@ impl KernelError {
             msg.to_string(),
         ))
     }
-    #[cfg(feature = "geo-type-in-dev")]
+    /// Reports invalid geometry or geography parameters.
     pub fn invalid_geo_params(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::InvalidGeoParams(msg.to_string()))
     }
+    /// Reports inconsistent values supplied for a struct scalar.
     pub fn invalid_struct_data(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::InvalidStructData(msg.to_string()))
     }
+    /// Reports a failure to parse or evaluate an expression.
     pub fn invalid_expression(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::InvalidExpressionEvaluation(
             msg.to_string(),
         ))
     }
-    pub(crate) fn invalid_log_path(msg: impl ToString) -> Self {
+    /// Reports an invalid transaction log path.
+    pub fn invalid_log_path(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::InvalidLogPath(msg.to_string()))
     }
 
-    pub(crate) fn invalid_log_segment(msg: impl ToString) -> Self {
+    /// Reports an inconsistent transaction log segment.
+    pub fn invalid_log_segment(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::InvalidLogSegment(msg.to_string()))
     }
 
+    /// Creates an internal error without capturing a backtrace.
     pub fn internal_error(msg: impl ToString) -> Self {
-        KernelError::from(KernelErrorCondition::InternalError(msg.to_string())).with_backtrace()
+        KernelError::from(KernelErrorCondition::InternalError(msg.to_string()))
     }
 
+    /// Reports an invalid protocol action.
     pub fn invalid_protocol(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::InvalidProtocol(msg.to_string()))
     }
 
+    /// Reports transaction state that cannot support the requested operation.
     pub fn invalid_transaction_state(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::InvalidTransactionState(
             msg.to_string(),
         ))
     }
 
+    /// Reports an unsupported operation or feature.
     pub fn unsupported(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::Unsupported(msg.to_string()))
     }
+    /// Reports a version at which change data feed is unsupported.
     pub fn change_data_feed_unsupported(version: impl Into<Version>) -> Self {
         KernelError::from(KernelErrorCondition::ChangeDataFeedUnsupported(
             version.into(),
@@ -727,7 +876,7 @@ impl KernelError {
     /// Creates a [`KernelErrorCondition::RowTrackingChangeFeedUnsupported`] for the given version,
     /// used when row tracking is not enabled at some point in a row-tracking change feed's
     /// version range.
-    pub(crate) fn row_tracking_change_feed_unsupported(version: impl Into<Version>) -> Self {
+    pub fn row_tracking_change_feed_unsupported(version: impl Into<Version>) -> Self {
         KernelError::from(KernelErrorCondition::RowTrackingChangeFeedUnsupported(
             version.into(),
         ))
@@ -754,19 +903,23 @@ impl KernelError {
         ))
     }
 
+    /// Reports invalid checkpoint files.
     pub fn invalid_checkpoint(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::InvalidCheckpoint(msg.to_string()))
     }
 
+    /// Reports an invalid or unsupported schema.
     pub fn schema(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::Schema(msg.to_string()))
     }
 
+    /// Reports invalid file statistics.
     pub fn stats_validation(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::StatsValidation(msg.to_string()))
     }
 
     #[cfg(feature = "declarative-plans")]
+    /// Reports a plan execution result whose type differs from the requested type.
     pub fn plan_result_type_mismatch(expected: &'static str, actual: &'static str) -> Self {
         KernelError::from(KernelErrorCondition::PlanResultTypeMismatch { expected, actual })
     }
@@ -821,7 +974,8 @@ impl KernelError {
         ScalarConversionError::new(expected, actual).into()
     }
 
-    pub(crate) fn checkpoint_write(msg: impl ToString) -> Self {
+    /// Reports a failure while writing a checkpoint.
+    pub fn checkpoint_write(msg: impl ToString) -> Self {
         KernelError::from(KernelErrorCondition::CheckpointWrite(msg.to_string()))
     }
 }
@@ -864,6 +1018,8 @@ macro_rules! from_condition {
 }
 
 from_condition!(
+    (serde_json::Error, MalformedJson),
+    (std::io::Error, IOError),
     (ScalarConversionError, ScalarConversion),
     (url::ParseError, InvalidUrl),
     (Utf8Error, Utf8Error),
@@ -878,34 +1034,11 @@ from_condition!(
 
 #[cfg(feature = "default-engine-base")]
 from_condition!(
+    (ArrowError, Arrow),
     (crate::parquet::errors::ParquetError, Parquet),
     (object_store::path::Error, ObjectStorePath),
     (reqwest::Error, Reqwest),
 );
-
-macro_rules! from_with_backtrace(
-    ( $(($error_type: ty, $error_variant: ident)), * ) => {
-        $(
-            impl From<$error_type> for KernelError {
-                fn from(value: $error_type) -> Self {
-                    Self::from(KernelErrorCondition::$error_variant(value)).with_backtrace()
-                }
-            }
-        )*
-    };
-);
-
-from_with_backtrace!(
-    (serde_json::Error, MalformedJson),
-    (std::io::Error, IOError)
-);
-
-#[cfg(feature = "default-engine-base")]
-impl From<ArrowError> for KernelError {
-    fn from(value: ArrowError) -> Self {
-        Self::from(KernelErrorCondition::Arrow(value)).with_backtrace()
-    }
-}
 
 #[cfg(feature = "default-engine-base")]
 impl From<object_store::Error> for KernelError {
