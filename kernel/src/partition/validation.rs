@@ -263,6 +263,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::KernelErrorCondition;
     use crate::expressions::Scalar;
     use crate::schema::{
         ArrayType, DataType, IntervalDayToSecondType, IntervalYearToMonthType, MapType, schema,
@@ -571,8 +572,11 @@ mod tests {
             result.unwrap();
         } else {
             assert!(matches!(
-                result,
-                Err(KernelError::InvalidPartitionValues(_))
+                &(result),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::InvalidPartitionValues(_)
+                )
             ));
         }
     }

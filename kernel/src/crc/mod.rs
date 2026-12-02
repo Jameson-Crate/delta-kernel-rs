@@ -18,6 +18,8 @@
 
 use std::collections::HashSet;
 
+use crate::KernelErrorCondition;
+
 mod delta;
 mod file_size_histogram;
 mod file_stats;
@@ -361,10 +363,12 @@ impl TryFrom<&Crc> for CrcRaw {
     fn try_from(crc: &Crc) -> KernelResult<Self> {
         crc.validate()?;
         let FileStatsState::Complete(stats) = &crc.file_stats_state else {
-            return Err(KernelError::ChecksumWriteUnsupported(format!(
-                "Cannot serialize CRC with {:?} file stats",
-                crc.file_stats_state
-            )));
+            return Err(KernelError::from(
+                KernelErrorCondition::ChecksumWriteUnsupported(format!(
+                    "Cannot serialize CRC with {:?} file stats",
+                    crc.file_stats_state
+                )),
+            ));
         };
         Ok(CrcRaw {
             txn_id: None,
@@ -737,6 +741,7 @@ mod tests {
         Crc, CrcRaw, DeletedRecordCountsHistogram, DomainMetadataState,
         ENABLE_IN_COMMIT_TIMESTAMPS, FileStats, FileStatsState, SetTransactionState,
     };
+    use crate::KernelErrorCondition;
     #[cfg(feature = "adaptive-metadata-in-dev")]
     use crate::actions::LastManifestCommit;
     use crate::actions::{Add, DomainMetadata, Protocol, SetTransaction};
@@ -1764,7 +1769,7 @@ mod tests {
         assert!(
             matches!(
                 err.condition(),
-                crate::KernelErrorCondition::ChecksumWriteUnsupported(_)
+                KernelErrorCondition::ChecksumWriteUnsupported(_)
             ),
             "expected ChecksumWriteUnsupported, got: {err:?}"
         );

@@ -49,7 +49,9 @@ fn contains_panics(#[case] panic: fn(), #[case] expected: &str) {
 
 #[rstest]
 #[case::success(Ok(42))]
-#[case::ordinary_error(Err(KernelError::MissingVersion(7)))]
+#[case::ordinary_error(Err(KernelError::from(
+    delta_kernel::KernelErrorCondition::MissingVersion(7)
+)))]
 fn preserves_results(#[case] input: KernelResult<usize>) {
     let expected = input.as_ref().copied().map_err(ToString::to_string);
     let result = catch_panic(|| input);

@@ -4,7 +4,7 @@ use url::Url;
 
 use super::Timestamp;
 use super::search::Bound;
-use crate::Version;
+use crate::{KernelErrorCondition, Version};
 
 /// The nearest retained timestamp on the side of the search bound that an
 /// out-of-range search failed against. Engines surface this to users so the
@@ -110,7 +110,10 @@ impl LogHistoryError {
             Self::Internal {
                 source: Some(source),
                 ..
-            } if matches!((source.as_ref()).condition(), crate::KernelErrorCondition::Cancelled)
+            } if matches!(
+                (source.as_ref()).condition(),
+                KernelErrorCondition::Cancelled
+            )
         )
     }
 
@@ -148,19 +151,22 @@ impl From<LogHistoryError> for crate::KernelError {
     /// Preserves typed cancellation and wraps other timestamp-conversion failures with context.
     fn from(e: LogHistoryError) -> Self {
         if e.is_cancelled() {
-            return crate::KernelError::Cancelled;
+            return crate::KernelError::from(KernelErrorCondition::Cancelled);
         }
-        crate::KernelError::LogHistory(Box::new(e))
+        crate::KernelError::from(KernelErrorCondition::LogHistory(Box::new(e)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::KernelError;
+    use crate::{KernelError, KernelErrorCondition};
 
     #[rstest::rstest]
-    #[case(Some(KernelError::Cancelled), true)]
+    #[case(
+        Some(crate::KernelError::from(crate::KernelErrorCondition::Cancelled)),
+        true
+    )]
     #[case(Some(KernelError::generic("read failed")), false)]
     #[case(None, false)]
     fn conversion_preserves_cancellation(
@@ -172,16 +178,13 @@ mod tests {
             source: source.map(Box::new),
         };
         assert_eq!(error.is_cancelled(), cancelled);
-        let error = KernelError::from(error);
+        let error = crate::KernelError::from(error);
         if cancelled {
-            assert!(matches!(
-                error.condition(),
-                crate::KernelErrorCondition::Cancelled
-            ));
+            assert!(matches!(error.condition(), KernelErrorCondition::Cancelled));
         } else {
             assert!(matches!(
                 error.condition(),
-                crate::KernelErrorCondition::LogHistory(_)
+                KernelErrorCondition::LogHistory(_)
             ));
         }
     }

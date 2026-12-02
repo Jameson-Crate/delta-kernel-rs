@@ -5,30 +5,33 @@ use url::Url;
 use super::{Crc, FileStatsState};
 use crate::table_properties::ENABLE_IN_COMMIT_TIMESTAMPS;
 use crate::utils::require;
-use crate::{Engine, KernelError, KernelResult};
+use crate::{Engine, KernelError, KernelErrorCondition, KernelResult};
 
 /// Serialize and write a CRC file to storage.
 ///
 /// Serializes the [`Crc`] to JSON via serde and writes the raw bytes using the storage
 /// handler. Returns the serialized byte count on success. Returns
-/// [`KernelError::ChecksumWriteUnsupported`] if:
+/// [`crate::KernelErrorCondition::ChecksumWriteUnsupported`] if:
 /// - `file_stats_state` is not `Complete` (only `Complete` CRCs have a well-defined on-disk
 ///   representation); or
 /// - `delta.enableInCommitTimestamps` is `true` but `inCommitTimestampOpt` is absent.
 ///
 /// Per the Delta protocol, writers MUST NOT overwrite existing CRC files, so this always
 /// writes with `overwrite = false`. If the file already exists, returns
-/// `Err(KernelError::FileAlreadyExists)`.
+/// `Err(crate::KernelErrorCondition::FileAlreadyExists)`.
 pub(crate) fn try_write_crc_file(engine: &dyn Engine, path: &Url, crc: &Crc) -> KernelResult<u64> {
     require!(
         crc.file_stats_state.is_complete(),
-        KernelError::ChecksumWriteUnsupported(match &crc.file_stats_state {
-            FileStatsState::Indeterminate {
-                unsupported_operation: Some(operation),
-            } =>
-                format!("Cannot write CRC file incrementally: unsupported operation {operation:?}"),
-            _ => "Cannot write CRC file with Indeterminate file stats".to_string(),
-        })
+        KernelError::from(KernelErrorCondition::ChecksumWriteUnsupported(
+            match &crc.file_stats_state {
+                FileStatsState::Indeterminate {
+                    unsupported_operation: Some(operation),
+                } => format!(
+                    "Cannot write CRC file incrementally: unsupported operation {operation:?}"
+                ),
+                _ => "Cannot write CRC file with Indeterminate file stats".to_string(),
+            }
+        ))
     );
     // If ICT is enabled, the CRC must carry an ICT value.
     let ict_enabled = crc
@@ -39,10 +42,10 @@ pub(crate) fn try_write_crc_file(engine: &dyn Engine, path: &Url, crc: &Crc) -> 
     let ict_value_present = crc.in_commit_timestamp_opt.is_some();
     require!(
         !ict_enabled || ict_value_present,
-        KernelError::ChecksumWriteUnsupported(
+        KernelError::from(KernelErrorCondition::ChecksumWriteUnsupported(
             "Cannot write CRC file: In-Commit Timestamps enabled but inCommitTimestampOpt is absent"
                 .to_string()
-        )
+        ))
     );
     let data = serde_json::to_vec(crc)?;
     let bytes_written = data.len() as u64;
@@ -59,6 +62,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::KernelErrorCondition;
     use crate::actions::{DomainMetadata, Metadata, Protocol, SetTransaction};
     use crate::crc::reader::try_read_crc_file;
     use crate::crc::{
@@ -239,7 +243,13 @@ mod tests {
 
         // Second write should fail (never overwrites)
         let result = try_write_crc_file(&engine, crc_path.location.as_url(), &crc);
-        assert!(matches!(result, Err(KernelError::FileAlreadyExists(_))));
+        assert!(matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::FileAlreadyExists(_)
+            )
+        ));
     }
 
     #[rstest]
@@ -259,8 +269,11 @@ mod tests {
             None => "Cannot write CRC file with Indeterminate file stats".to_string(),
         };
         assert!(matches!(
-            result,
-            Err(KernelError::ChecksumWriteUnsupported(message)) if message == expected
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::ChecksumWriteUnsupported(message) if message == &expected
+            )
         ));
     }
 
@@ -290,7 +303,7 @@ mod tests {
             assert!(
                 matches!(
                     err.condition(),
-                    crate::KernelErrorCondition::ChecksumWriteUnsupported(_)
+                    KernelErrorCondition::ChecksumWriteUnsupported(_)
                 ),
                 "expected ChecksumWriteUnsupported, got: {err:?}"
             );

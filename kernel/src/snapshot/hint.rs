@@ -77,9 +77,9 @@ pub(crate) enum PublicationWatermark {
 /// commits are not supported for adaptive metadata tables (AMT).
 ///
 /// Operations requiring omitted original replay files return
-/// [`KernelError::OriginalCommitsUnavailable`], separately from storage read failures.
-/// An exception is `Snapshot::compact_log`, which reports gaps in listed original commits as
-/// `DELTA_VERSIONS_NOT_CONTIGUOUS`.
+/// [`crate::KernelErrorCondition::OriginalCommitsUnavailable`], separately from storage read
+/// failures. An exception is `Snapshot::compact_log`, which reports gaps in listed original commits
+/// as `DELTA_VERSIONS_NOT_CONTIGUOUS`.
 #[derive(Debug, Clone)]
 #[internal_api]
 pub(crate) struct SnapshotHint {
@@ -488,7 +488,7 @@ mod tests {
         TestCancellationToken, create_log_path, create_log_path_with_size, is_io_event,
     };
     use crate::utils::FoldWithOption;
-    use crate::{Engine, Error, Result};
+    use crate::{Engine, Error, KernelErrorCondition, Result};
 
     fn hint_from_snapshot(
         snapshot: &SnapshotRef,
@@ -523,7 +523,10 @@ mod tests {
         let error = builder.with_snapshot_hint(hint).build(engine).unwrap_err();
         assert!(matches!(
             &error,
-            Error::Kernel(KernelError::SnapshotHint(_))
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::SnapshotHint(_)
+            )
         ));
         assert!(
             error.to_string().contains(expected),
@@ -537,7 +540,10 @@ mod tests {
             error.to_string(),
             "Invalid snapshot hint: supplied log files do not form a valid log segment"
         );
-        let Error::Kernel(KernelError::SnapshotHint(source)) = error else {
+        let Error::Kernel(kernel_error) = error else {
+            panic!("expected SnapshotHint")
+        };
+        let KernelErrorCondition::SnapshotHint(source) = kernel_error.condition() else {
             panic!("expected SnapshotHint")
         };
         let source = source
@@ -1160,7 +1166,7 @@ mod tests {
         // Then whole-segment operations still reject missing original commits.
         assert!(matches!(
             hinted.log_segment_stats().unwrap_err().condition(),
-            crate::KernelErrorCondition::OriginalCommitsUnavailable { end_version: 3, .. }
+            KernelErrorCondition::OriginalCommitsUnavailable { end_version: 3, .. }
         ));
         assert_result_error_with_message(hinted.checkpoint(engine, None), missing_originals);
         // When reading the timestamp, then the latest original commit or a current ICT CRC is
@@ -1174,7 +1180,7 @@ mod tests {
             let error = reader.get_timestamp(engine).unwrap_err();
             assert!(matches!(
                 error.condition(),
-                crate::KernelErrorCondition::OriginalCommitsUnavailable {
+                KernelErrorCondition::OriginalCommitsUnavailable {
                     start_version: 3,
                     end_version: 3
                 }
@@ -1290,13 +1296,14 @@ mod tests {
 
         if foreign_table {
             assert!(matches!(
-                result.unwrap_err(),
-                Error::Kernel(KernelError::SnapshotHint(source))
-                    if matches!(
-                        &*source,
-                        SnapshotHintError::LogPathOutsideRoot { path, log_root }
-                            if path == &supplied && log_root == LOG_ROOT
+                &(result.unwrap_err()),
+                Error::Kernel(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::SnapshotHint(source) if matches!(
+                        &**source,
+                        SnapshotHintError::LogPathOutsideRoot { path, log_root } if path == &supplied && log_root == LOG_ROOT
                     )
+                )
             ));
         } else {
             let snapshot = result?;
@@ -1369,14 +1376,15 @@ mod tests {
             assert_eq!(snapshot.table_root().as_str(), TABLE_ROOT);
         } else {
             assert!(matches!(
-                result.unwrap_err(),
-                Error::Kernel(KernelError::SnapshotHint(source))
-                    if matches!(
-                        &*source,
-                        SnapshotHintError::LogPathOutsideRoot { path, log_root }
-                            if path == &first_retained_path
-                                && log_root == "memory:///other/_delta_log/"
+                &(result.unwrap_err()),
+                Error::Kernel(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::SnapshotHint(source) if matches!(
+                        &**source,
+                        SnapshotHintError::LogPathOutsideRoot { path, log_root } if path == &first_retained_path
+                                            && log_root == "memory:///other/_delta_log/"
                     )
+                )
             ));
         }
     }
@@ -1507,12 +1515,10 @@ mod tests {
             let error = result.unwrap_err();
             assert!(matches!(
                 error.condition(),
-                crate::KernelErrorCondition::SnapshotHint(source)
-                    if matches!(
-                        &**source,
-                        SnapshotHintError::LogPathOutsideRoot { path, log_root }
-                            if path == supplied && log_root == LOG_ROOT
-                    )
+                KernelErrorCondition::SnapshotHint(source) if matches!(
+                    &**source,
+                    SnapshotHintError::LogPathOutsideRoot { path, log_root } if path == supplied && log_root == LOG_ROOT
+                )
             ));
         }
         assert_eq!(
@@ -1547,13 +1553,14 @@ mod tests {
 
         let error = result.unwrap_err();
         assert!(matches!(
-            error,
-            Error::Kernel(KernelError::SnapshotHint(source))
-                if matches!(
-                    &*source,
-                    SnapshotHintError::LogPathOutsideRoot { path, log_root }
-                        if path == &supplied && log_root == &expected_log_root
+            &(error),
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::SnapshotHint(source) if matches!(
+                    &**source,
+                    SnapshotHintError::LogPathOutsideRoot { path, log_root } if path == &supplied && log_root == &expected_log_root
                 )
+            )
         ));
         Ok(())
     }
@@ -1763,7 +1770,13 @@ mod tests {
             .with_snapshot_hint(hint)
             .build(engine.as_ref())
             .unwrap_err();
-        assert!(matches!(err, Error::Kernel(KernelError::SnapshotHint(_))));
+        assert!(matches!(
+            &(err),
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::SnapshotHint(_)
+            )
+        ));
         Ok(())
     }
 
@@ -1854,7 +1867,10 @@ mod tests {
             .with_snapshot_hint(hint)
             .build(engine.as_ref())
             .unwrap_err();
-        let Error::Kernel(KernelError::SnapshotHint(source)) = err else {
+        let Error::Kernel(kernel_error) = err else {
+            panic!("expected SnapshotHint")
+        };
+        let KernelErrorCondition::SnapshotHint(source) = kernel_error.condition() else {
             panic!("expected SnapshotHint")
         };
         let source = source
@@ -1967,7 +1983,10 @@ mod tests {
             .build(engine.as_ref());
         assert!(matches!(
             &result,
-            Err(Error::Kernel(KernelError::SnapshotHint(_)))
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::SnapshotHint(_)
+            )
         ));
         assert_result_error_with_message(result, "does not match snapshot hint version");
         let events = reporter.events();
@@ -2046,8 +2065,13 @@ mod tests {
             .with_snapshot_hint(lower_bound_hint)
             .build(engine.as_ref());
         assert!(matches!(
-            result,
-            Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+            &(result),
+            Err(Error::Kernel(
+                        kernel_error
+                    )) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::MaxCatalogVersion(_)
+            )
         ));
 
         let hinted = SnapshotBuilder::new_for(&table_root)
@@ -2295,10 +2319,15 @@ mod tests {
         assert_eq!(updated.table_configuration(), fresh.table_configuration());
         let hint = updated.to_snapshot_hint()?;
         assert!(matches!(
-            Snapshot::builder_for(&table_root)
-                .with_snapshot_hint(hint.clone())
-                .build(engine.as_ref()),
-            Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+            &(Snapshot::builder_for(&table_root)
+                        .with_snapshot_hint(hint.clone())
+                        .build(engine.as_ref())),
+            Err(Error::Kernel(
+                        kernel_error
+                    )) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::MaxCatalogVersion(_)
+            )
         ));
         let hinted = Snapshot::builder_for(&table_root)
             .at_version(9)
@@ -2483,7 +2512,10 @@ mod tests {
         // THEN complete hints reject version mismatches without I/O, while cached builds can
         // advance but cannot move backward. Successful builds do not claim to be latest.
         if use_hint {
-            let Err(Error::Kernel(KernelError::SnapshotHint(error))) = rebuilt else {
+            let Err(Error::Kernel(kernel_error)) = rebuilt else {
+                panic!("expected snapshot hint version mismatch")
+            };
+            let KernelErrorCondition::SnapshotHint(error) = kernel_error.condition() else {
                 panic!("expected snapshot hint version mismatch")
             };
             assert!(matches!(
@@ -2566,8 +2598,13 @@ mod tests {
             .build(&engine);
         if bound == Some(0) {
             assert!(matches!(
-                fresh,
-                Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+                &(fresh),
+                Err(Error::Kernel(
+                                kernel_error
+                            )) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::MaxCatalogVersion(_)
+                )
             ));
         } else {
             assert_eq!(fresh?.is_built_as_latest(), bound == Some(1));
@@ -2593,8 +2630,13 @@ mod tests {
         assert!(!reporter.events().iter().any(is_io_event));
         if bound == Some(0) {
             assert!(matches!(
-                rebuilt,
-                Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+                &(rebuilt),
+                Err(Error::Kernel(
+                                kernel_error
+                            )) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::MaxCatalogVersion(_)
+                )
             ));
             return Ok(());
         }

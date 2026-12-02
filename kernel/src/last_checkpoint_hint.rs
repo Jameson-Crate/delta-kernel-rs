@@ -17,7 +17,7 @@ use crate::metrics::events::LAST_CHECKPOINT_READ_SPAN;
 use crate::metrics::{LastCheckpointReadOutcome, SnapshotLoadMetricContext};
 use crate::path::{CheckpointInstance, ParsedLogPath};
 use crate::schema::SchemaRef;
-use crate::{FileMeta, KernelError, KernelResult, StorageHandler, Version};
+use crate::{FileMeta, KernelErrorCondition, KernelResult, StorageHandler, Version};
 
 /// Name of the _last_checkpoint file that provides metadata about the last checkpoint
 /// created for the table. This file is used as a hint for the engine to quickly locate
@@ -464,10 +464,7 @@ impl LastCheckpointHint {
         let mut files = storage
             .read_files(vec![(file_path, None)])
             .inspect_err(|err| {
-                if matches!(
-                    err.condition(),
-                    crate::KernelErrorCondition::FileNotFound(_)
-                ) {
+                if matches!(err.condition(), KernelErrorCondition::FileNotFound(_)) {
                     record_read_outcome(LastCheckpointReadOutcome::NotFound);
                 }
             })?;
@@ -498,7 +495,9 @@ impl LastCheckpointHint {
                 info!(hint = result.as_ref().map(|h| h.summary()));
                 Ok(result)
             }
-            Some(Err(KernelError::FileNotFound(_))) => {
+            Some(Err(error))
+                if matches!(error.condition(), KernelErrorCondition::FileNotFound(_)) =>
+            {
                 record_read_outcome(LastCheckpointReadOutcome::NotFound);
                 info!("_last_checkpoint file not found");
                 Ok(None)
@@ -603,7 +602,7 @@ mod tests {
     use crate::unit_test_utils::{
         CapturingReporter, create_log_path, install_thread_local_metrics_reporter,
     };
-    use crate::{Engine, KernelResultIterator, Result};
+    use crate::{Engine, KernelErrorCondition, KernelResultIterator, Result};
 
     fn assert_read_outcome(reporter: &CapturingReporter, expected: LastCheckpointReadOutcome) {
         let reads: Vec<_> = reporter
@@ -1645,13 +1644,13 @@ mod tests {
                 ReadBehavior::Data(data) => {
                     Ok(Box::new(std::iter::once(Ok(Bytes::from_static(data)))))
                 }
-                ReadBehavior::TopLevelNotFound => Err(KernelError::file_not_found("hint")),
-                ReadBehavior::TopLevelError => Err(KernelError::generic("read failed")),
+                ReadBehavior::TopLevelNotFound => Err(crate::KernelError::file_not_found("hint")),
+                ReadBehavior::TopLevelError => Err(crate::KernelError::generic("read failed")),
                 ReadBehavior::IteratorNotFound => Ok(Box::new(std::iter::once(Err(
-                    KernelError::file_not_found("hint"),
+                    crate::KernelError::file_not_found("hint"),
                 )))),
                 ReadBehavior::IteratorError => Ok(Box::new(std::iter::once(Err(
-                    KernelError::generic("read failed"),
+                    crate::KernelError::generic("read failed"),
                 )))),
                 ReadBehavior::EmptyIterator => Ok(Box::new(std::iter::empty())),
             }
@@ -1690,7 +1689,13 @@ mod tests {
             &log_root,
             &SnapshotLoadMetricContext::for_test(),
         );
-        assert!(matches!(result, Err(KernelError::Cancelled)));
+        assert!(matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
+        ));
         assert_read_outcome(&reporter, LastCheckpointReadOutcome::Error);
     }
 }

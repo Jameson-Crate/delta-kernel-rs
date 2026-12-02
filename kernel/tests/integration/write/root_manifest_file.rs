@@ -7,7 +7,7 @@ use delta_kernel::committer::FileSystemCommitter;
 use delta_kernel::schema::{DataType, StructField, schema_ref};
 use delta_kernel::snapshot::{Snapshot, SnapshotRef};
 use delta_kernel::transaction::{Transaction, UpdateTableOperation, UpdateTableTransactionBuilder};
-use delta_kernel::{Engine, FileMeta, KernelError, Result};
+use delta_kernel::{Engine, FileMeta, KernelErrorCondition, Result};
 use rstest::rstest;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -137,10 +137,13 @@ async fn alter_table_commit_rejects_root_manifest()
         .with_root_manifest_file(file)?;
 
     let error = txn.commit(&engine).unwrap_err();
-    assert!(
-        matches!(&error, delta_kernel::Error::Kernel(KernelError::InvalidTransactionState(message))
-        if message == "ALTER TABLE cannot include manifest writes")
-    );
+    assert!(matches!(
+        &error,
+        delta_kernel::Error::Kernel(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidTransactionState(message) if message == "ALTER TABLE cannot include manifest writes"
+        )
+    ));
     let fresh = Snapshot::builder_for(table_url).build(&engine)?;
     assert_eq!(fresh.version(), before.version());
     assert_eq!(fresh.schema(), before.schema());

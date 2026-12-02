@@ -110,7 +110,7 @@ mod tests {
     use crate::plans::PlanExecutorCapabilities;
     use crate::unit_test_utils::load_test_table;
     use crate::unit_test_utils::plans::IOOnlyPlanExecutor;
-    use crate::{Engine as _, EngineData, Snapshot};
+    use crate::{Engine as _, EngineData, KernelErrorCondition, Snapshot};
 
     fn plan_engine(fallback: Option<Arc<dyn crate::Engine>>) -> PlanBasedEngine {
         PlanBasedEngine::new(fallback, Arc::new(SyncPlanExecutor::default()))
@@ -241,7 +241,7 @@ mod tests {
             .expect_err("no fallback is configured");
         assert!(matches!(
             json_err.condition(),
-            crate::KernelErrorCondition::Unsupported(_)
+            KernelErrorCondition::Unsupported(_)
         ));
 
         let parquet_err = engine
@@ -250,7 +250,7 @@ mod tests {
             .expect_err("no fallback is configured");
         assert!(matches!(
             parquet_err.condition(),
-            crate::KernelErrorCondition::Unsupported(_)
+            KernelErrorCondition::Unsupported(_)
         ));
     }
 }

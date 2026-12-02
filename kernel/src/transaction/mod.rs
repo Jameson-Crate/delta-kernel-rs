@@ -1596,6 +1596,7 @@ mod tests {
     // (tests/manifest_commit_tests.rs) but as a submodule of `tests`, so they reuse this
     // module's private helpers (e.g. `create_existing_table_txn`) without widening their
     // visibility.
+    use crate::KernelErrorCondition;
     #[cfg(feature = "adaptive-metadata-in-dev")]
     mod manifest_commit_tests;
 
@@ -1845,12 +1846,11 @@ mod tests {
             _actions: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
             _commit_metadata: CommitMetadata,
         ) -> KernelResult<CommitResponse> {
-            let error = KernelError::IOError(std::io::Error::other("simulated IO error"));
+            let error = KernelError::from(KernelErrorCondition::IOError(std::io::Error::other(
+                "simulated IO error",
+            )));
             Err(if self.with_backtrace {
-                KernelError::Backtraced {
-                    source: Box::new(error),
-                    backtrace: Box::new(Backtrace::force_capture()),
-                }
+                (error).with_test_backtrace(Box::new(Backtrace::force_capture()))
             } else {
                 error
             })
@@ -2632,7 +2632,7 @@ mod tests {
         assert!(
             matches!(
                 err.condition(),
-                crate::KernelErrorCondition::InvalidPartitionValues(_)
+                KernelErrorCondition::InvalidPartitionValues(_)
             ),
             "unexpected error: {err}"
         );
@@ -2680,7 +2680,13 @@ mod tests {
             .expect_err("DV updates should require delta.enableDeletionVectors=true");
 
         assert!(
-            matches!(err, Error::Kernel(KernelError::Unsupported(_))),
+            matches!(
+                &(err),
+                Error::Kernel(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Unsupported(_)
+                )
+            ),
             "unexpected error: {err}"
         );
         assert!(
@@ -2985,7 +2991,7 @@ mod tests {
         let error = result.expect_err("invalid internal operation must be rejected");
         assert!(matches!(
             &error.condition(),
-            crate::KernelErrorCondition::InvalidTransactionState(_)
+            KernelErrorCondition::InvalidTransactionState(_)
         ));
         assert!(error.to_string().contains(expected), "{error}");
         Ok(())
@@ -3006,8 +3012,11 @@ mod tests {
             create_existing_table_txn_with(true, UpdateTableTransactionBuilder::with_blind_append)?;
         let result = txn.validate_blind_append_semantics();
         assert!(matches!(
-            result,
-            Err(KernelError::InvalidTransactionState(_))
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(_)
+            )
         ));
         Ok(())
     }
@@ -3021,8 +3030,11 @@ mod tests {
         add_dummy_file(&mut txn);
         let result = txn.validate_blind_append_semantics();
         assert!(matches!(
-            result,
-            Err(KernelError::InvalidTransactionState(_))
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(_)
+            )
         ));
         Ok(())
     }
@@ -3038,8 +3050,11 @@ mod tests {
         txn.remove_files(remove_data);
         let result = txn.validate_blind_append_semantics();
         assert!(matches!(
-            result,
-            Err(KernelError::InvalidTransactionState(_))
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(_)
+            )
         ));
         Ok(())
     }
@@ -3055,8 +3070,11 @@ mod tests {
         txn.staged_data_changes.dv_matched_files.push(dv_data);
         let result = txn.validate_blind_append_semantics();
         assert!(matches!(
-            result,
-            Err(KernelError::InvalidTransactionState(_))
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(_)
+            )
         ));
         Ok(())
     }
@@ -3079,8 +3097,11 @@ mod tests {
         add_dummy_file(&mut txn);
         let result = txn.validate_blind_append_semantics();
         assert!(matches!(
-            result,
-            Err(KernelError::InvalidTransactionState(_))
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(_)
+            )
         ));
         Ok(())
     }
@@ -3123,7 +3144,13 @@ mod tests {
         // If it fails, it should NOT be an InvalidTransactionState error
         if let Err(e) = result {
             assert!(
-                !matches!(e, Error::Kernel(KernelError::InvalidTransactionState(_))),
+                !matches!(
+                    &(e),
+                    Error::Kernel(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::InvalidTransactionState(_)
+                    )
+                ),
                 "Blind append validation should have passed, got: {e}"
             );
         }
@@ -3153,10 +3180,7 @@ mod tests {
             "Expected Retryable, got: {result:?}"
         );
         if let CommitResult::Retryable(retryable) = result {
-            assert_eq!(
-                matches!(retryable.error, KernelError::Backtraced { .. }),
-                with_backtrace
-            );
+            assert_eq!(retryable.error.backtrace().is_some(), with_backtrace);
             assert!(
                 retryable.error.to_string().contains("simulated IO error"),
                 "Unexpected error: {}",
@@ -3457,8 +3481,11 @@ mod tests {
             .commit(&engine)
             .unwrap_err();
         assert!(matches!(
-            err,
-            Error::Kernel(KernelError::Generic(e)) if e.contains("This table is path-based and cannot be committed to with a catalog committer")
+            &(err),
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(e) if e.contains("This table is path-based and cannot be committed to with a catalog committer")
+            )
         ));
     }
 
@@ -3476,8 +3503,11 @@ mod tests {
             .commit(&engine)
             .unwrap_err();
         assert!(matches!(
-            err,
-            Error::Kernel(KernelError::Generic(e)) if e.contains("This table is path-based and cannot be committed to with a catalog committer")
+            &(err),
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(e) if e.contains("This table is path-based and cannot be committed to with a catalog committer")
+            )
         ));
     }
 

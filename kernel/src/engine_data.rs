@@ -11,7 +11,7 @@ use crate::expressions::ArrayData;
 use crate::log_replay::HasSelectionVector;
 use crate::schema::{ColumnName, DataType, SchemaRef};
 use crate::utils::require;
-use crate::{AsAny, KernelError, KernelResult};
+use crate::{AsAny, KernelError, KernelErrorCondition, KernelResult};
 
 /// Engine data paired with a selection vector indicating which rows are logically selected.
 ///
@@ -33,11 +33,13 @@ pub struct FilteredEngineData {
 impl FilteredEngineData {
     pub fn try_new(data: Box<dyn EngineData>, selection_vector: Vec<bool>) -> KernelResult<Self> {
         if selection_vector.len() > data.len() {
-            return Err(KernelError::InvalidSelectionVector(format!(
-                "Selection vector is larger than data length: {} > {}",
-                selection_vector.len(),
-                data.len()
-            )));
+            return Err(KernelError::from(
+                KernelErrorCondition::InvalidSelectionVector(format!(
+                    "Selection vector is larger than data length: {} > {}",
+                    selection_vector.len(),
+                    data.len()
+                )),
+            ));
         }
         Ok(Self {
             data,
@@ -260,7 +262,7 @@ macro_rules! impl_default_get {
         $(
             fn $name(&'a self, _row_index: usize, field_name: &str) -> KernelResult<Option<$typ>> {
                 debug!("Asked for type {} on {field_name}, but using default error impl.", stringify!($typ));
-                Err(KernelError::UnexpectedColumnType(format!("{field_name} is not of type {}", stringify!($typ))).with_backtrace())
+                Err(KernelError::from(KernelErrorCondition::UnexpectedColumnType(format!("{field_name} is not of type {}", stringify!($typ)))).with_backtrace())
             }
         )*
     };
@@ -330,8 +332,10 @@ pub trait TypedGetData<'a, T> {
     fn get(&'a self, row_index: usize, field_name: &str) -> KernelResult<T> {
         let val = self.get_opt(row_index, field_name)?;
         val.ok_or_else(|| {
-            KernelError::MissingData(format!("Data missing for field {field_name}"))
-                .with_backtrace()
+            KernelError::from(KernelErrorCondition::MissingData(format!(
+                "Data missing for field {field_name}"
+            )))
+            .with_backtrace()
         })
     }
 }
@@ -631,7 +635,7 @@ pub trait EngineData: AsAny {
     /// The selection vector may be shorter than the data; rows beyond its end are selected and
     /// must be retained (see [`FilteredEngineData`]). An empty selection vector selects all rows.
     /// A selection vector longer than the data is invalid and must be rejected, e.g. with
-    /// [`KernelError::InvalidSelectionVector`].
+    /// [`crate::KernelErrorCondition::InvalidSelectionVector`].
     fn apply_selection_vector(
         self: Box<Self>,
         selection_vector: Vec<bool>,

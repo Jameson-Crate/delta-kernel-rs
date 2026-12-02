@@ -11,7 +11,7 @@ use delta_kernel::object_store::gcp::GoogleCloudStorageBuilder;
 use delta_kernel::object_store::{DynObjectStore, ObjectStoreScheme};
 use delta_kernel::scan::Scan;
 use delta_kernel::schema::MetadataColumnSpec;
-use delta_kernel::{KernelResult, Result, SnapshotRef};
+use delta_kernel::{KernelErrorCondition, KernelResult, Result, SnapshotRef};
 use delta_kernel_default_engine::executor::tokio::TokioBackgroundExecutor;
 use delta_kernel_default_engine::storage::store_from_url_opts;
 use delta_kernel_default_engine::{DefaultEngine, DefaultEngineBuilder};
@@ -130,7 +130,9 @@ pub fn get_engine(
 ) -> KernelResult<DefaultEngine<TokioBackgroundExecutor>> {
     if args.env_creds {
         let (scheme, _path) = ObjectStoreScheme::parse(url).map_err(|e| {
-            delta_kernel::KernelError::Generic(format!("Object store could not parse url: {e}"))
+            delta_kernel::KernelError::from(KernelErrorCondition::Generic(format!(
+                "Object store could not parse url: {e}"
+            )))
         })?;
         use ObjectStoreScheme::*;
         let url_str = url.to_string();
@@ -147,15 +149,19 @@ pub fn get_engine(
                     .build()?,
             ),
             Local | Memory | Http => {
-                return Err(delta_kernel::KernelError::Generic(format!(
-                    "Scheme {scheme:?} doesn't support getting credentials from environment"
-                )));
+                return Err(delta_kernel::KernelError::from(
+                    KernelErrorCondition::Generic(format!(
+                        "Scheme {scheme:?} doesn't support getting credentials from environment"
+                    )),
+                ));
             }
             _ => {
                 // scheme is non-exhaustive
-                return Err(delta_kernel::KernelError::Generic(format!(
-                    "Unknown schema {scheme:?} doesn't support getting credentials from environment"
-                )));
+                return Err(delta_kernel::KernelError::from(
+                    KernelErrorCondition::Generic(format!(
+                        "Unknown schema {scheme:?} doesn't support getting credentials from environment"
+                    )),
+                ));
             }
         };
         Ok(DefaultEngineBuilder::new(Arc::new(store)).build())

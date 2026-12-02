@@ -21,7 +21,7 @@ use delta_kernel::object_store::{
 use delta_kernel::schema::SchemaRef;
 use delta_kernel::{
     CancellationTokenRef, EngineData, FileDataReadResultIterator, FileMeta, FileSize, JsonHandler,
-    KernelError, KernelResult, KernelResultIterator, PredicateRef,
+    KernelError, KernelErrorCondition, KernelResult, KernelResultIterator, PredicateRef,
 };
 use futures::stream::{self, BoxStream};
 use futures::{StreamExt, TryStreamExt, ready};
@@ -146,7 +146,7 @@ async fn write_json_file_impl(
     let result = store.put_opts(&path, buffer.into(), put_mode.into()).await;
     result.map_err(|e| match e {
         object_store::Error::AlreadyExists { .. } => {
-            KernelError::FileAlreadyExists(path.to_string())
+            KernelError::from(KernelErrorCondition::FileAlreadyExists(path.to_string()))
         }
         e => e.into(),
     })?;
@@ -286,6 +286,7 @@ mod tests {
     use std::sync::{Arc, Mutex, mpsc};
     use std::task::Waker;
 
+    use delta_kernel::KernelErrorCondition;
     use delta_kernel::actions::get_commit_schema;
     use delta_kernel::arrow::array::{Array, AsArray, Int32Array, RecordBatch, StringArray};
     use delta_kernel::arrow::datatypes::{DataType, Field, Schema as ArrowSchema};
@@ -926,9 +927,9 @@ mod tests {
             assert_eq!(json, vec![json!({"dog": "seb"}), json!({"dog": "tia"})]);
         } else {
             // Verify the second write fails with FileAlreadyExists error
-            match result {
-                Err(KernelError::FileAlreadyExists(err_path)) => {
-                    assert_eq!(err_path, object_path.to_string());
+            match result.as_ref().map_err(KernelError::condition) {
+                Err(KernelErrorCondition::FileAlreadyExists(err_path)) => {
+                    assert_eq!(err_path, &object_path.to_string());
                 }
                 _ => panic!("Expected FileAlreadyExists error, got: {result:?}"),
             }

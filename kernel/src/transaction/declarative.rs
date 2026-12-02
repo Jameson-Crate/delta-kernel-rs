@@ -151,7 +151,6 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::Result;
     use crate::actions::deletion_vector::DeletionVectorDescriptor;
     use crate::committer::FileSystemCommitter;
     use crate::engine::sync::SyncEngine;
@@ -163,6 +162,7 @@ mod tests {
     use crate::transaction::data_layout::DataLayout;
     use crate::transaction::exec_mode::StagedDataChanges;
     use crate::unit_test_utils::load_test_table;
+    use crate::{KernelErrorCondition, Result};
 
     // This test only validates which checks are selected. The check logic is validated in
     // precommit/tests.rs.
@@ -308,7 +308,7 @@ mod tests {
         let error = txn.commit_declarative(&executor).unwrap_err();
         assert!(matches!(
             &error.condition(),
-            crate::KernelErrorCondition::Unsupported(_)
+            KernelErrorCondition::Unsupported(_)
         ));
         assert!(error.to_string().contains("not implemented"));
         Ok(())

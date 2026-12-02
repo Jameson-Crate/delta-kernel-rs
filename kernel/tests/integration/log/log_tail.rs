@@ -3,7 +3,7 @@ use std::sync::Arc;
 use delta_kernel::commit_range::CommitRange;
 use delta_kernel::history_manager::{HistoryCommitType, first_version_after, latest_version_as_of};
 use delta_kernel::object_store::memory::InMemory;
-use delta_kernel::{KernelError, Snapshot};
+use delta_kernel::{KernelErrorCondition, Snapshot};
 use rstest::rstest;
 use test_utils::delta_kernel_default_engine::executor::tokio::{
     TokioBackgroundExecutor, TokioMultiThreadExecutor,
@@ -559,8 +559,13 @@ async fn log_tail_behind_requested_version() -> Result<(), Box<dyn std::error::E
         .build(engine.as_ref());
 
     assert!(matches!(
-        result,
-        Err(delta_kernel::Error::Kernel(KernelError::MissingVersion(3)))
+        &(result),
+        Err(delta_kernel::Error::Kernel(
+            kernel_error
+        )) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::MissingVersion(3)
+        )
     ));
 
     Ok(())

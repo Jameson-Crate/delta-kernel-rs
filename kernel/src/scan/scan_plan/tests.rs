@@ -35,7 +35,9 @@ use crate::unit_test_utils::adaptive_metadata_fixtures::{
     commit_files, create_adaptive_metadata_table,
 };
 use crate::unit_test_utils::{assert_scan_plan_metrics, load_test_table};
-use crate::{Engine, Error, KernelResult, PredicateRef, Result, Snapshot, Version};
+use crate::{
+    Engine, Error, KernelErrorCondition, KernelResult, PredicateRef, Result, Snapshot, Version,
+};
 
 // Normalizes metadata for comparison: the imperative path splits fields between the data batch
 // and fileConstantValues, while the declarative path returns them in an add struct.
@@ -1562,7 +1564,7 @@ fn test_declarative_metadata_scan_plan_no_executor_returns_unsupported() -> Resu
 
     assert!(matches!(
         err.condition(),
-        crate::KernelErrorCondition::Unsupported(_)
+        KernelErrorCondition::Unsupported(_)
     ));
 
     let scan = snapshot

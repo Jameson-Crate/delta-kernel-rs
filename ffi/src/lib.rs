@@ -1972,6 +1972,7 @@ mod tests {
     use std::collections::HashMap;
     use std::ptr::NonNull;
 
+    use delta_kernel::KernelErrorCondition;
     use delta_kernel::actions::Metadata;
     use delta_kernel::object_store::memory::InMemory;
     use delta_kernel::object_store::path::Path;
@@ -2075,8 +2076,11 @@ mod tests {
 
         assert!(unsafe { null_empty.try_as_slice() }.unwrap().is_empty());
         assert!(matches!(
-            unsafe { null_nonempty.try_as_slice() },
-            Err(delta_kernel::KernelError::Generic(_))
+            &(unsafe { null_nonempty.try_as_slice() }),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(_)
+            )
         ));
     }
 

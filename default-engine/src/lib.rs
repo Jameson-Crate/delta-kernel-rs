@@ -19,7 +19,7 @@ use delta_kernel::schema::Schema;
 use delta_kernel::transaction::BoundWriteContext;
 use delta_kernel::{
     CancellationTokenRef, Engine, EngineData, EvaluationHandler, JsonHandler, KernelError,
-    KernelResult, KernelResultIterator, ParquetHandler, StorageHandler,
+    KernelErrorCondition, KernelResult, KernelResultIterator, ParquetHandler, StorageHandler,
 };
 use futures::future::{self, Either};
 use futures::stream::{BoxStream, StreamExt as _};
@@ -44,8 +44,9 @@ mod stats_verifier_tests;
 
 /// Converts a Stream-producing future to a synchronous iterator, each blocking poll raced against
 /// the cancellation token. When the token fires, the iterator yields a single
-/// `Err(KernelError::Cancelled)` and then ends, abandoning the in-flight read (dropping the stream
-/// releases its buffered work). With a `None` token, cancellation never fires.
+/// `Err(delta_kernel::KernelErrorCondition::Cancelled)` and then ends, abandoning the in-flight
+/// read (dropping the stream releases its buffered work). With a `None` token, cancellation never
+/// fires.
 ///
 /// This method performs the initial blocking call to extract the stream from the future, and each
 /// subsequent call to `next` on the iterator translates to a blocking `stream.next()` call, using
@@ -73,7 +74,9 @@ pub(crate) fn stream_future_to_cancellable_iter<U: Send + 'static, E: executor::
     // Race even the initial stream-producing future against cancellation.
     let stream = match block_on_or_cancelled(&task_executor, token.clone(), stream_future) {
         Some(result) => result?,
-        None => return Err(KernelError::Cancelled),
+        None => {
+            return Err(KernelError::from(KernelErrorCondition::Cancelled));
+        }
     };
     Ok(Box::new(CancellableStreamIterator {
         stream: Some(stream),
@@ -131,7 +134,7 @@ impl<T: Send + 'static, E: executor::TaskExecutor> Iterator for BlockingStreamIt
 
 /// Cancellation-aware counterpart to [`BlockingStreamIterator`]: each `next()` races the blocking
 /// `stream.next()` against the token and, once cancelled, drops the stream and yields exactly one
-/// terminal `Err(KernelError::Cancelled)`.
+/// terminal `Err(delta_kernel::KernelErrorCondition::Cancelled)`.
 struct CancellableStreamIterator<U: Send + 'static, E: executor::TaskExecutor> {
     stream: Option<BoxStream<'static, KernelResult<U>>>,
     task_executor: Arc<E>,
@@ -156,7 +159,7 @@ impl<U: Send + 'static, E: executor::TaskExecutor> Iterator for CancellableStrea
             }
             // Cancelled: `stream` was moved into the (now-dropped) future, releasing buffered
             // work. Emit one terminal error; the taken `self.stream` stays `None`, fusing us.
-            None => Some(Err(KernelError::Cancelled)),
+            None => Some(Err(KernelError::from(KernelErrorCondition::Cancelled))),
         }
     }
 }
@@ -456,6 +459,7 @@ impl UrlExt for Url {
 
 #[cfg(test)]
 mod tests {
+    use delta_kernel::KernelErrorCondition;
     use delta_kernel::object_store::local::LocalFileSystem;
     use test_utils::engine_contract::test_arrow_engine;
 
@@ -606,7 +610,13 @@ mod tests {
             firing.cancel();
         });
 
-        assert!(matches!(iter.next(), Some(Err(KernelError::Cancelled))));
+        assert!(matches!(
+            &(iter.next()),
+            Some(Err(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
+        ));
         assert!(
             iter.next().is_none(),
             "iterator must fuse after cancellation"

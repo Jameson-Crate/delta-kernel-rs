@@ -17,7 +17,7 @@ use crate::schema::{
 #[cfg(feature = "adaptive-metadata-in-dev")]
 use crate::schema::{StructField, schema};
 use crate::utils::require;
-use crate::{KernelError, KernelResult};
+use crate::{KernelError, KernelErrorCondition, KernelResult};
 
 pub(crate) static METADATA_LEAVES: LazyLock<ColumnNamesAndTypes> =
     LazyLock::new(|| Metadata::to_schema().leaves(METADATA_NAME));
@@ -60,10 +60,10 @@ impl RowVisitor for SelectionVectorVisitor {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == 1,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of SelectionVectorVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
         for i in 0..row_count {
             let selected: bool = getters[0].get(i, "selectionvector.output")?;
@@ -129,10 +129,10 @@ impl AddVisitor {
         };
         require!(
             getters.len() == expected_getters,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of AddVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
         let partition_values: HashMap<_, _> = getters[1].get(row_index, "add.partitionValues")?;
         let size: i64 = getters[2].get(row_index, "add.size")?;
@@ -213,10 +213,10 @@ impl RemoveVisitor {
         };
         require!(
             getters.len() == expected_getters,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of RemoveVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
         let deletion_timestamp: Option<i64> =
             getters[1].get_opt(row_index, "remove.deletionTimestamp")?;
@@ -312,10 +312,10 @@ impl RowVisitor for CdcVisitor {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == 5,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of CdcVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
         for i in 0..row_count {
             // Since path column is required, use it to detect presence of a Cdc action
@@ -360,10 +360,10 @@ impl SetTransactionVisitor {
     ) -> KernelResult<SetTransaction> {
         require!(
             getters.len() == 3,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of SetTransactionVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
         let version: i64 = getters[1].get(row_index, "txn.version")?;
         let last_updated: Option<i64> = getters[2].get_opt(row_index, "txn.lastUpdated")?;
@@ -434,10 +434,10 @@ impl RowVisitor for SidecarVisitor {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == 4,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of SidecarVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
         for i in 0..row_count {
             // Since path column is required, use it to detect presence of a Sidecar action
@@ -482,10 +482,10 @@ impl DomainMetadataVisitor {
     ) -> KernelResult<DomainMetadata> {
         require!(
             getters.len() == 3,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of DomainMetadataVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
         let configuration: String = getters[1].get(row_index, "domainMetadata.configuration")?;
         let removed: bool = getters[2].get(row_index, "domainMetadata.removed")?;
@@ -556,9 +556,11 @@ pub(crate) fn visit_deletion_vector_at<'a>(
     getters: &[&'a dyn GetData<'a>],
 ) -> KernelResult<Option<DeletionVectorDescriptor>> {
     if getters.len() < DELETION_VECTOR_GETTER_COUNT {
-        return Err(KernelError::InternalError(format!(
-            "Wrong number of DeletionVectorVisitor getters: {}",
-            getters.len()
+        return Err(KernelError::from(KernelErrorCondition::InternalError(
+            format!(
+                "Wrong number of DeletionVectorVisitor getters: {}",
+                getters.len()
+            ),
         )));
     }
 
@@ -592,9 +594,8 @@ fn visit_back_reference_at<'a>(
     getters: &[&'a dyn GetData<'a>],
 ) -> KernelResult<Option<BackReference>> {
     if getters.len() < BACK_REFERENCE_GETTER_COUNT {
-        return Err(KernelError::InternalError(format!(
-            "Wrong number of BackReference getters: {}",
-            getters.len()
+        return Err(KernelError::from(KernelErrorCondition::InternalError(
+            format!("Wrong number of BackReference getters: {}", getters.len()),
         )));
     }
 
@@ -617,10 +618,10 @@ pub(crate) fn visit_metadata_at<'a>(
 ) -> KernelResult<Option<Metadata>> {
     require!(
         getters.len() == 9,
-        KernelError::InternalError(format!(
+        KernelError::from(KernelErrorCondition::InternalError(format!(
             "Wrong number of MetadataVisitor getters: {}",
             getters.len()
-        ))
+        )))
     );
 
     // Since id column is required, use it to detect presence of a metadata action
@@ -665,10 +666,10 @@ pub(crate) fn visit_protocol_at<'a>(
 ) -> KernelResult<Option<Protocol>> {
     require!(
         getters.len() == 4,
-        KernelError::InternalError(format!(
+        KernelError::from(KernelErrorCondition::InternalError(format!(
             "Wrong number of ProtocolVisitor getters: {}",
             getters.len()
-        ))
+        )))
     );
     // Since minReaderVersion column is required, use it to detect presence of a Protocol action
     let Some(min_reader_version) = getters[0].get_opt(row_index, "protocol.min_reader_version")?
@@ -734,10 +735,10 @@ impl RowVisitor for InCommitTimestampVisitor {
     ) -> KernelResult<()> {
         require!(
             getters.len() == 1,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of InCommitTimestampVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
 
         // If the batch is empty, return
@@ -849,10 +850,10 @@ impl RowVisitor for CheckpointVisitor {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == 1,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of CheckpointVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
         for i in 0..row_count {
             if let Some(elements) = getters[0].get_struct_list(i, CHECKPOINT_ACTION_NAME)? {

@@ -40,7 +40,7 @@ const FILES_DIR: &str = "_files";
 ///
 /// # Errors
 ///
-/// Returns [`KernelError::UnsupportedFileUri`] if:
+/// Returns [`crate::KernelErrorCondition::UnsupportedFileUri`] if:
 /// - the `uri` contains a space or an ASCII control character, which URL parsing drops or trims, or
 ///   a `\`, which URL parsing can treat as `/`;
 /// - its path contains `%2F` or `%5C`, which an object store can treat as a path separator. The
@@ -73,7 +73,7 @@ pub fn resolve_file_uri(table_root: &Url, uri: &str) -> KernelResult<Url> {
     }
 }
 
-/// Returns a [`KernelError::UnsupportedFileUri`] naming `uri` and `reason`.
+/// Returns a [`crate::KernelErrorCondition::UnsupportedFileUri`] naming `uri` and `reason`.
 fn unsupported(uri: &str, reason: &str) -> KernelError {
     KernelError::unsupported_file_uri(format!("{uri:?}: {reason}"))
 }
@@ -308,6 +308,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::KernelErrorCondition;
 
     fn root() -> Url {
         Url::parse("s3://bucket/table/").unwrap()
@@ -437,10 +438,7 @@ mod tests {
     fn test_resolve_file_uri_rejects(#[case] uri: &str, #[case] reason: &str) {
         let err = resolve_file_uri(&root(), uri).unwrap_err();
         assert!(
-            matches!(
-                err.condition(),
-                crate::KernelErrorCondition::UnsupportedFileUri(_)
-            ),
+            matches!(err.condition(), KernelErrorCondition::UnsupportedFileUri(_)),
             "{err:?}"
         );
         let err = err.to_string();
@@ -573,7 +571,7 @@ mod tests {
         assert!(
             matches!(
                 err.condition(),
-                crate::KernelErrorCondition::UnsupportedReferencedFilePath(_)
+                KernelErrorCondition::UnsupportedReferencedFilePath(_)
             ),
             "{err:?}"
         );
@@ -658,7 +656,7 @@ mod tests {
         assert!(
             matches!(
                 err.condition(),
-                crate::KernelErrorCondition::UnsupportedReferencedFilePath(_)
+                KernelErrorCondition::UnsupportedReferencedFilePath(_)
             ),
             "{err:?}"
         );

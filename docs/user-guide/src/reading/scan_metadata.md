@@ -342,7 +342,7 @@ let scan = snapshot
     .build()?;
 
 for metadata in scan.scan_metadata(engine)? {
-    // Cancellation may stop replay with Error::Kernel(KernelError::Cancelled).
+    // Cancellation may stop replay with the KernelErrorCondition::Cancelled condition.
     let metadata = metadata?;
     // ... process the batch ...
 }
@@ -355,7 +355,8 @@ flight.
 
 Cancellation can race with successful completion. Work already initiated may complete and its
 results may still be returned. If cancellation stops replay before completion, it surfaces as
-`Error::Kernel(KernelError::Cancelled)` rather than a partial result that appears complete.
+`Error::Kernel` with the `KernelErrorCondition::Cancelled` condition rather than a partial result
+that appears complete.
 
 Without a scan token, Kernel leaves I/O cancellation to your engine's handlers, and it does
 not check cancellation while consuming cached metadata passed to `scan_metadata_from`.

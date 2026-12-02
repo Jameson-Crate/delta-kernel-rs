@@ -9,7 +9,8 @@ use crate::schema::{ColumnName, MapType, ToSchema, column_name, schema_ref};
 use crate::struct_patch::ProjectionStructPatchBuilder;
 use crate::utils::require;
 use crate::{
-    DataType, Engine, EngineData, Expression, ExpressionRef, KernelError, KernelResult, create_row,
+    DataType, Engine, EngineData, Expression, ExpressionRef, KernelError, KernelErrorCondition,
+    KernelResult, create_row,
 };
 
 pub(super) fn collect_operation_metadata<I, K, V>(entries: I) -> HashMap<String, Option<String>>
@@ -70,11 +71,11 @@ fn commit_info_literal_exprs(
     ]);
     let expected_expr_len = CommitInfo::to_schema().fields().len();
     if literal_exprs.len() != expected_expr_len {
-        return Err(KernelError::Generic(format!(
+        return Err(KernelError::from(KernelErrorCondition::Generic(format!(
             "expect the commit_info_literal_exprs return {expected_expr_len} expressions, but only get {} expressions. \
             If CommitInfo field was added/removed, please update Expression::Literal in this function and update the with_commit_info doc comment",
             literal_exprs.len()
-        )));
+        ))));
     }
     Ok(literal_exprs)
 }

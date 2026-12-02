@@ -8,7 +8,7 @@ use super::Crc;
 use crate::metrics::events::CRC_READ_COMPLETED_SPAN;
 use crate::metrics::{CrcReadFailureReason, SnapshotLoadMetricContext};
 use crate::path::{AsUrl as _, ParsedLogPath};
-use crate::{Engine, KernelError, KernelResult};
+use crate::{Engine, KernelError, KernelErrorCondition, KernelResult};
 
 /// Attempt to read and parse a CRC file.
 ///
@@ -70,17 +70,15 @@ pub(crate) fn read_crc_file_or_none(
 ) -> KernelResult<Option<Arc<Crc>>> {
     match try_read_crc_file(engine, crc_file, metric_context) {
         Ok(crc) => Ok(Some(Arc::new(crc))),
-        Err(error) if matches!(error.condition(), crate::KernelErrorCondition::Cancelled) => {
-            Err(error)
-        }
+        Err(error) if matches!(error.condition(), KernelErrorCondition::Cancelled) => Err(error),
         Err(_) => Ok(None),
     }
 }
 
 fn record_storage_failure(error: &KernelError) {
     record_failure_reason(match error.condition() {
-        crate::KernelErrorCondition::FileNotFound(_) => CrcReadFailureReason::NotFound,
-        crate::KernelErrorCondition::Cancelled => CrcReadFailureReason::Cancelled,
+        KernelErrorCondition::FileNotFound(_) => CrcReadFailureReason::NotFound,
+        KernelErrorCondition::Cancelled => CrcReadFailureReason::Cancelled,
         _ => CrcReadFailureReason::Error,
     });
 }
@@ -101,7 +99,6 @@ mod tests {
     use url::Url;
 
     use super::*;
-    use crate::KernelResultIterator;
     use crate::actions::{Format, Metadata, Protocol};
     use crate::engine::sync::SyncEngine;
     use crate::engine::{CancellableEngine, DelegatingEngine};
@@ -112,6 +109,7 @@ mod tests {
     use crate::unit_test_utils::{
         CapturingReporter, TestCancellationToken, install_thread_local_metrics_reporter,
     };
+    use crate::{KernelErrorCondition, KernelResultIterator};
 
     fn test_table_root(dir: &str) -> url::Url {
         let path = std::fs::canonicalize(PathBuf::from(dir)).unwrap();
@@ -141,7 +139,16 @@ mod tests {
         let context = crc_read_context();
         let result = read_crc_file_or_none(&engine, &crc_path, &context);
         if cancelled {
-            assert!(matches!(result, Err(KernelError::Cancelled)), "{result:?}");
+            assert!(
+                matches!(
+                    &(result),
+                    Err(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::Cancelled
+                    )
+                ),
+                "{result:?}"
+            );
         } else {
             assert_eq!(result.unwrap().map(|crc| crc.version), expected);
         }
@@ -345,11 +352,8 @@ mod tests {
         let result = read_crc_file_or_none(&engine, &crc_path, &context);
         if reason == CrcReadFailureReason::Cancelled {
             let error = result.unwrap_err();
-            assert!(matches!(
-                error.condition(),
-                crate::KernelErrorCondition::Cancelled
-            ));
-            assert_eq!(matches!(error, KernelError::Backtraced { .. }), backtraced);
+            assert!(matches!(error.condition(), KernelErrorCondition::Cancelled));
+            assert_eq!(error.backtrace().is_some(), backtraced);
         } else {
             assert!(result.unwrap().is_none());
         }
@@ -411,14 +415,13 @@ mod tests {
                 } => {
                     let error = match reason {
                         CrcReadFailureReason::NotFound => KernelError::file_not_found("crc"),
-                        CrcReadFailureReason::Cancelled => KernelError::Cancelled,
+                        CrcReadFailureReason::Cancelled => {
+                            KernelError::from(KernelErrorCondition::Cancelled)
+                        }
                         _ => KernelError::generic("read failed"),
                     };
                     let error = if backtraced {
-                        KernelError::Backtraced {
-                            source: Box::new(error),
-                            backtrace: Box::new(Backtrace::disabled()),
-                        }
+                        (error).with_test_backtrace(Box::new(Backtrace::disabled()))
                     } else {
                         error
                     };

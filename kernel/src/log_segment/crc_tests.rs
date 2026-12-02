@@ -40,7 +40,7 @@ use crate::unit_test_utils::{
     adaptive_metadata_table_configuration, test_schema_flat_with_column_mapping,
 };
 use crate::utils::FoldWithOption as _;
-use crate::{Engine, KernelError, KernelResult, Snapshot, Version};
+use crate::{Engine, KernelErrorCondition, KernelResult, Snapshot, Version};
 
 // ============================================================================
 // Expected values
@@ -1610,7 +1610,16 @@ async fn pick_latest_base_crc_preserves_cancellation_with_in_memory_base(
     let engine = CancellableEngine::new(&built.engine, token);
     let result = built.pick_latest_base_crc(&engine, Some(&base));
     if cancelled {
-        assert!(matches!(result, Err(KernelError::Cancelled)), "{result:?}");
+        assert!(
+            matches!(
+                &(result),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Cancelled
+                )
+            ),
+            "{result:?}"
+        );
     } else {
         assert_eq!(result.unwrap(), Some(if corrupt { 0 } else { 1 }));
     }

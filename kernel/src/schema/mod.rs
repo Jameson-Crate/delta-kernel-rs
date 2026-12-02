@@ -28,7 +28,7 @@ use crate::table_features::{
 };
 use crate::transforms::{SchemaTransform, transform_output_type};
 use crate::utils::{CollectInto, require};
-use crate::{KernelError, KernelResult};
+use crate::{KernelError, KernelErrorCondition, KernelResult};
 
 pub(crate) mod column_default;
 pub use column_default::ColumnDefault;
@@ -365,9 +365,9 @@ impl FromStr for MetadataColumnSpec {
             "row_id" => Ok(Self::RowId),
             "row_commit_version" => Ok(Self::RowCommitVersion),
             "_file" => Ok(Self::FilePath),
-            _ => Err(KernelError::Schema(format!(
+            _ => Err(KernelError::from(KernelErrorCondition::Schema(format!(
                 "Unknown metadata column spec: {s}"
-            ))),
+            )))),
         }
     }
 }

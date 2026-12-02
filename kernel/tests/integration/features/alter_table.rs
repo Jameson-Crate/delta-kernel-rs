@@ -263,10 +263,13 @@ async fn alter_table_commit_rejects_staged_files(
     );
 
     let error = transaction.commit(engine.as_ref()).unwrap_err();
-    assert!(
-        matches!(&error, delta_kernel::Error::Kernel(KernelError::InvalidTransactionState(message))
-        if message == "ALTER TABLE cannot include data-file actions")
-    );
+    assert!(matches!(
+        &error,
+        delta_kernel::Error::Kernel(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidTransactionState(message) if message == "ALTER TABLE cannot include data-file actions"
+        )
+    ));
     let fresh = Snapshot::builder_for(&table_path).build(engine.as_ref())?;
     assert_eq!(fresh.version(), before.version());
     assert_eq!(fresh.schema(), before.schema());
@@ -1207,10 +1210,10 @@ async fn empty_create_then_add_column(
         .unwrap()
         .downcast_ref::<KernelError>()
         .unwrap();
-    assert!(
-        matches!(source.condition(), KernelErrorCondition::Generic(message)
-        if message.contains("ALTER TABLE ADD COLUMN"))
-    );
+    assert!(matches!(
+        source.condition(),
+        KernelErrorCondition::Generic(message) if message.contains("ALTER TABLE ADD COLUMN")
+    ));
     let write_state_err = v0
         .clone()
         .update_table(UpdateTableOperation::Write, "EmptySchemaApp/0.1.0", true)

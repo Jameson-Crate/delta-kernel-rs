@@ -543,6 +543,7 @@ mod apply_schema_validation_tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::KernelErrorCondition;
     use crate::arrow::array::{
         ArrayRef, BinaryArray, FixedSizeListArray, Int32Array, RecordBatch, StructArray,
         TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
@@ -585,7 +586,7 @@ mod apply_schema_validation_tests {
         assert!(
             matches!(
                 error.condition(),
-                crate::KernelErrorCondition::Arrow(ArrowError::InvalidArgumentError(_))
+                KernelErrorCondition::Arrow(ArrowError::InvalidArgumentError(_))
             ),
             "{error:?}"
         );

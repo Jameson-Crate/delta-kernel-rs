@@ -4,7 +4,7 @@ use url::Url;
 
 use crate::path::{DELTA_LOG_DIR_WITH_SLASH, ParsedLogPath, STAGED_COMMITS_DIR};
 use crate::utils::require;
-use crate::{FileMeta, FileSize, KernelError, KernelResult, Version};
+use crate::{FileMeta, FileSize, KernelError, KernelErrorCondition, KernelResult, Version};
 
 /// A path to a valid delta log file. You can parse a given `FileMeta` into a `LogPath` using
 /// [`LogPath::try_new`].
@@ -71,7 +71,7 @@ impl LogPath {
         };
         let location =
             Self::log_file_url(table_root, subdir, filename).map_err(|e| match e.condition() {
-                crate::KernelErrorCondition::InvalidLogPath(_) => invalid_commit_filename(),
+                KernelErrorCondition::InvalidLogPath(_) => invalid_commit_filename(),
                 _ => e,
             })?;
         let log_path = Self::try_new(FileMeta {
@@ -80,7 +80,7 @@ impl LogPath {
             size,
         })
         .map_err(|e| match e.condition() {
-            crate::KernelErrorCondition::InvalidLogPath(_) => invalid_commit_filename(),
+            KernelErrorCondition::InvalidLogPath(_) => invalid_commit_filename(),
             _ => e,
         })?;
         require!(log_path.0.version == version, invalid_commit_filename());
@@ -158,6 +158,7 @@ mod test {
     use rstest::rstest;
 
     use super::*;
+    use crate::KernelErrorCondition;
     use crate::path::LogPathFileType;
 
     const TABLE_ROOT: &str = "s3://my-bucket/my-table/";
@@ -241,10 +242,7 @@ mod test {
         let table_root = Url::from_str(TABLE_ROOT).unwrap();
         let err = LogPath::from_commit_filename(table_root, version, filename, 0, 0).unwrap_err();
         assert!(
-            matches!(
-                err.condition(),
-                crate::KernelErrorCondition::InvalidLogPath(_)
-            ),
+            matches!(err.condition(), KernelErrorCondition::InvalidLogPath(_)),
             "{err:?}"
         );
     }
@@ -283,10 +281,7 @@ mod test {
         let table_root = Url::from_str(TABLE_ROOT).unwrap();
         let err = LogPath::staged_commit(table_root, filename, 0, 0).unwrap_err();
         assert!(
-            matches!(
-                err.condition(),
-                crate::KernelErrorCondition::InvalidLogPath(_)
-            ),
+            matches!(err.condition(), KernelErrorCondition::InvalidLogPath(_)),
             "{err:?}"
         );
     }
@@ -296,10 +291,7 @@ mod test {
         let table_root = Url::from_str(TABLE_ROOT).unwrap();
         let err = LogPath::staged_commit_url(table_root, "").unwrap_err();
         assert!(
-            matches!(
-                err.condition(),
-                crate::KernelErrorCondition::InvalidLogPath(_)
-            ),
+            matches!(err.condition(), KernelErrorCondition::InvalidLogPath(_)),
             "{err:?}"
         );
     }

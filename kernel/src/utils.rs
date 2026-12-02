@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use delta_kernel_derive::internal_api;
 use url::Url;
 
-use crate::{FileSize, KernelError, KernelResult};
+use crate::{FileSize, KernelError, KernelErrorCondition, KernelResult};
 
 /// Phantom type parameter `T`: The containing type mentions but does not own any instance of `T`.
 ///
@@ -78,25 +78,29 @@ pub(crate) fn try_parse_uri(uri: impl AsRef<str>) -> KernelResult<Url> {
         UriType::LocalPath(path) => {
             if !path.exists() {
                 // When we support writes, create a directory if we can
-                return Err(KernelError::InvalidTableLocation(format!(
-                    "Path does not exist: {path:?}"
-                )));
+                return Err(KernelError::from(
+                    KernelErrorCondition::InvalidTableLocation(format!(
+                        "Path does not exist: {path:?}"
+                    )),
+                ));
             }
             if !path.is_dir() {
-                return Err(KernelError::InvalidTableLocation(format!(
-                    "{path:?} is not a directory"
-                )));
+                return Err(KernelError::from(
+                    KernelErrorCondition::InvalidTableLocation(format!(
+                        "{path:?} is not a directory"
+                    )),
+                ));
             }
             let path = std::fs::canonicalize(path).map_err(|err| {
                 let msg = format!("Invalid table location: {uri} Error: {err:?}");
-                KernelError::InvalidTableLocation(msg)
+                KernelError::from(KernelErrorCondition::InvalidTableLocation(msg))
             })?;
             Url::from_directory_path(path.clone()).map_err(|_| {
                 let msg = format!(
                     "Could not construct a URL from canonicalized path: {path:?}.\n\
                      Something must be very wrong with the table path."
                 );
-                KernelError::InvalidTableLocation(msg)
+                KernelError::from(KernelErrorCondition::InvalidTableLocation(msg))
             })?
         }
         UriType::Url(url) => url,

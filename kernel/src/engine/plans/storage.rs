@@ -89,8 +89,8 @@ mod tests {
     use url::Url;
 
     use super::PlanBasedStorageHandler;
-    use crate::StorageHandler as _;
     use crate::engine::sync::plan::SyncPlanExecutor;
+    use crate::{KernelErrorCondition, StorageHandler as _};
 
     fn make_handler() -> PlanBasedStorageHandler {
         PlanBasedStorageHandler::new(Arc::new(SyncPlanExecutor::default()))
@@ -174,7 +174,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             err.condition(),
-            crate::KernelErrorCondition::FileAlreadyExists(_)
+            KernelErrorCondition::FileAlreadyExists(_)
         ));
 
         // With `overwrite = true`, the second write succeeds.
@@ -199,7 +199,7 @@ mod tests {
         let err = make_handler().head(&url).unwrap_err();
         assert!(matches!(
             err.condition(),
-            crate::KernelErrorCondition::FileNotFound(_)
+            KernelErrorCondition::FileNotFound(_)
         ));
     }
 }

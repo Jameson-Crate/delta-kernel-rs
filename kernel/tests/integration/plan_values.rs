@@ -255,7 +255,10 @@ fn custom_decoder_errors_stop_collection(
     .collect();
     let error = decode(batches).unwrap_err();
     assert!(
-        matches!(error.condition(), KernelErrorCondition::Generic(message) if message == "decoder rejected row"),
+        matches!(
+            error.condition(),
+            KernelErrorCondition::Generic(message) if message == "decoder rejected row"
+        ),
         "{error:?}"
     );
     Ok(())
@@ -326,9 +329,10 @@ fn stream_errors_and_cardinality_stop_collection(
             KernelErrorCondition::ScalarConversion(_)
         ));
     } else {
-        assert!(
-            matches!(error.condition(), KernelErrorCondition::Generic(message) if message == "late")
-        );
+        assert!(matches!(
+            error.condition(),
+            KernelErrorCondition::Generic(message) if message == "late"
+        ));
     }
 }
 #[rstest]
@@ -484,8 +488,7 @@ fn string_lists_reject_null_elements_with_hidden_bytes(
         let error = actual.unwrap_err();
         assert!(matches!(
             error.condition(),
-            KernelErrorCondition::InvalidStructData(message)
-                if message.contains(&format!("element at index {index} cannot be null"))
+            KernelErrorCondition::InvalidStructData(message) if message.contains(&format!("element at index {index} cannot be null"))
         ));
     } else {
         assert_eq!(actual?, vec![StringList { tags: expected }]);
@@ -523,8 +526,10 @@ fn schema_support_controls_empty_results_and_stream_errors<T: Debug>(
     } else {
         let error = actual.unwrap_err();
         match (batch.is_some(), error.condition()) {
-            (false, KernelError::Unsupported(_)) => (),
-            (true, KernelError::Generic(message)) => assert_eq!(message, "schema stream error"),
+            (false, KernelErrorCondition::Unsupported(_)) => (),
+            (true, KernelErrorCondition::Generic(message)) => {
+                assert_eq!(message, "schema stream error")
+            }
             _ => panic!("unexpected schema error: {error}"),
         }
     }

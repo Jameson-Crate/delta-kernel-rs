@@ -114,6 +114,7 @@ pub unsafe extern "C" fn get_plan_based_engine(
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
+    use delta_kernel::KernelErrorCondition;
     use delta_kernel::arrow::array::{Array, RecordBatch, StringArray};
     use delta_kernel::engine::arrow_data::ArrowEngineData;
     use delta_kernel::engine_data::FilteredEngineData;
@@ -271,10 +272,7 @@ mod tests {
             .write_json_file(&location, Box::new(std::iter::empty()), false)
             .expect_err("write_json_file has no plan-execution path and no fallback");
         assert!(
-            matches!(
-                (err).condition(),
-                delta_kernel::KernelErrorCondition::Unsupported(_)
-            ),
+            matches!((err).condition(), KernelErrorCondition::Unsupported(_)),
             "expected an unsupported error, got: {err:?}",
         );
 

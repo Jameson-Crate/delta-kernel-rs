@@ -161,8 +161,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    #[cfg(feature = "declarative-plans")]
-    use crate::KernelError;
+    use crate::KernelErrorCondition;
     use crate::engine::sync::SyncEngine;
 
     #[rstest]
@@ -244,8 +243,11 @@ mod tests {
             None => {
                 assert!(engine.plan_executor().is_none());
                 assert!(matches!(
-                    engine.require_plan_executor(),
-                    Err(KernelError::Unsupported(_))
+                    &(engine.require_plan_executor()),
+                    Err(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::Unsupported(_)
+                    )
                 ));
             }
         }
@@ -278,8 +280,11 @@ mod tests {
         } else {
             assert!(engine.plan_executor().is_none());
             assert!(matches!(
-                engine.require_plan_executor(),
-                Err(KernelError::Unsupported(_))
+                &(engine.require_plan_executor()),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Unsupported(_)
+                )
             ));
         }
     }

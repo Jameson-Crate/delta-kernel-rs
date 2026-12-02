@@ -57,6 +57,8 @@
 
 use std::sync::LazyLock;
 
+#[cfg(feature = "declarative-plans")]
+use crate::KernelErrorCondition;
 use crate::actions::{
     ADD_FIELD, DOMAIN_METADATA_FIELD, METADATA_FIELD, PROTOCOL_FIELD, REMOVE_FIELD,
     SET_TRANSACTION_FIELD, SIDECAR_FIELD,
@@ -129,7 +131,9 @@ impl Snapshot {
                 if let Some(last) = commits_to_compact.last()
                     && last.version < end_version
                 {
-                    return Err(KernelError::MissingVersion(last.version + 1));
+                    return Err(KernelError::from(KernelErrorCondition::MissingVersion(
+                        last.version + 1,
+                    )));
                 }
                 LogSegment::try_new(
                     LogSegmentFiles {
@@ -158,9 +162,9 @@ impl Snapshot {
                 )
             })
             .map_err(|error| match error.condition() {
-                crate::KernelErrorCondition::EmptyLog
-                | crate::KernelErrorCondition::StartVersionNotFound { .. }
-                | crate::KernelErrorCondition::MissingVersion(_) => {
+                KernelErrorCondition::EmptyLog
+                | KernelErrorCondition::StartVersionNotFound { .. }
+                | KernelErrorCondition::MissingVersion(_) => {
                     Error::Delta(DeltaError::versions_not_contiguous(
                         commits_to_compact.iter().map(|file| file.version),
                         start_version,

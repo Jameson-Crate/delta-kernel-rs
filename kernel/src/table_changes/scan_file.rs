@@ -17,7 +17,7 @@ use crate::expressions::{Expression, col, lit};
 use crate::scan::state::DvInfo;
 use crate::schema::{ColumnName, ColumnNamesAndTypes, DataType, SchemaRef, lazy_schema_ref};
 use crate::utils::require;
-use crate::{KernelError, KernelResult, Result, ResultIterator, RowVisitor};
+use crate::{KernelError, KernelErrorCondition, KernelResult, Result, ResultIterator, RowVisitor};
 
 // The type of action associated with a [`CdfScanFile`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -339,10 +339,10 @@ impl<T> RowVisitor for CdfScanFileVisitor<'_, T> {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == CDF_SCAN_FILE_GETTER_COUNT,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of CdfScanFileVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
         for row_index in 0..row_count {
             if !self.selection_vector[row_index] {

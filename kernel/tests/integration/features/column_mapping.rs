@@ -11,7 +11,7 @@ use delta_kernel::object_store::path::Path as ObjectStorePath;
 use delta_kernel::object_store::{DynObjectStore, ObjectStoreExt as _};
 use delta_kernel::schema::{DataType, schema};
 use delta_kernel::table_features::TableFeature;
-use delta_kernel::{KernelError, Snapshot};
+use delta_kernel::{KernelErrorCondition, Snapshot};
 use rstest::rstest;
 use serde_json::json;
 use test_utils::column_mapping_fixtures::cm_field;
@@ -273,8 +273,11 @@ async fn invalid_protocol_shapes_are_rejected(
     let err = load_error(&scenario, reader_features, writer_features).await;
     assert!(
         matches!(
-            err,
-            delta_kernel::Error::Kernel(KernelError::InvalidProtocol(_))
+            &(err),
+            delta_kernel::Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidProtocol(_)
+            )
         ),
         "{err}"
     );
@@ -304,8 +307,11 @@ async fn reader_v3_without_reader_features_is_rejected() {
         .expect_err("expected snapshot load to fail");
     assert!(
         matches!(
-            err,
-            delta_kernel::Error::Kernel(KernelError::InvalidProtocol(_))
+            &(err),
+            delta_kernel::Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidProtocol(_)
+            )
         ),
         "{err}"
     );

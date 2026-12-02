@@ -450,6 +450,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::KernelErrorCondition;
     use crate::arrow::array::{
         ArrayRef, BinaryArray, DictionaryArray, FixedSizeListArray, Int64Array, LargeListArray,
         LargeListViewArray, LargeStringArray, ListArray, ListViewArray, MapArray, StringArray,
@@ -607,7 +608,7 @@ mod tests {
     fn assert_invalid(result: KernelResult<()>, column: &str, problem: &str) {
         let error = result.unwrap_err();
         match error.condition() {
-            crate::KernelErrorCondition::Generic(message) => assert_eq!(
+            KernelErrorCondition::Generic(message) => assert_eq!(
                 message,
                 &format!("Invalid value in `file` column '{column}': {problem}")
             ),
@@ -861,7 +862,7 @@ mod tests {
         )]);
         let error = validate_file_values_for_read(&data, &schema).unwrap_err();
         match error.condition() {
-            crate::KernelErrorCondition::Arrow(ArrowError::InvalidArgumentError(message)) => {
+            KernelErrorCondition::Arrow(ArrowError::InvalidArgumentError(message)) => {
                 assert_eq!(message, "`file` column 'f' is missing from the data")
             }
             other => panic!("expected a missing `file` column error, got {other:?}"),

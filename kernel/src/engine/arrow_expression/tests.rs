@@ -5,7 +5,6 @@ use Predicate as Pred;
 use rstest::rstest;
 
 use super::*;
-use crate::KernelResult;
 use crate::arrow::array::{
     Array, ArrayRef, AsArray, BinaryViewArray, BooleanArray, GenericStringArray, Int32Array,
     Int32Builder, Int64Array, ListArray, ListViewArray, MapArray, MapBuilder, MapFieldNames,
@@ -40,6 +39,7 @@ use crate::schema::{
 use crate::unit_test_utils::assert_result_error_with_message;
 #[cfg(feature = "geo-type-in-dev")]
 use crate::unit_test_utils::{geography_type, geometry_type};
+use crate::{KernelErrorCondition, KernelResult};
 
 #[test]
 fn test_array_column() {
@@ -1370,7 +1370,7 @@ fn public_evaluator_root_nulls_reject_non_nullable_void_output() {
     };
     assert!(matches!(
         error.condition(),
-        crate::KernelErrorCondition::Arrow(ArrowError::InvalidArgumentError(_))
+        KernelErrorCondition::Arrow(ArrowError::InvalidArgumentError(_))
     ));
 }
 
@@ -1943,7 +1943,7 @@ fn test_geo_append_null_unsupported(#[case] dt: KernelDataType) {
         Box::new(crate::arrow::array::BinaryBuilder::new());
     let err = Scalar::append_null(builder.as_mut(), &dt, 1).unwrap_err();
     assert!(
-        matches!(err.condition(), crate::KernelErrorCondition::Unsupported(_)),
+        matches!(err.condition(), KernelErrorCondition::Unsupported(_)),
         "expected Unsupported, got: {err:?}"
     );
 }

@@ -56,7 +56,7 @@ use crate::transaction::create_table::CreateTableTransaction;
 use crate::transaction::data_layout::DataLayout;
 use crate::transaction::{CommitOperation, CreateTable, ExecutionMode, Imperative, Transaction};
 use crate::utils::{current_time_ms, try_parse_uri};
-use crate::{Engine, KernelError, KernelResult, Result, StorageHandler};
+use crate::{Engine, KernelError, KernelErrorCondition, KernelResult, Result, StorageHandler};
 
 /// Table features allowed to be enabled via `delta.feature.*=supported` during CREATE TABLE.
 ///
@@ -180,10 +180,13 @@ fn ensure_table_does_not_exist(
             // - Some(Err(other)) means real error -> propagate
             // - None means empty iterator -> OK for new table
             match files.next() {
-                Some(Ok(_)) => Err(KernelError::TableAlreadyExistsAtPath(
-                    table_path.to_string(),
+                Some(Ok(_)) => Err(KernelError::from(
+                    KernelErrorCondition::TableAlreadyExistsAtPath(table_path.to_string()),
                 )),
-                Some(Err(KernelError::FileNotFound(_))) | None => {
+                None => Ok(()),
+                Some(Err(error))
+                    if matches!(error.condition(), KernelErrorCondition::FileNotFound(_)) =>
+                {
                     // Path doesn't exist or empty - OK for new table
                     Ok(())
                 }
@@ -193,7 +196,7 @@ fn ensure_table_does_not_exist(
                 }
             }
         }
-        Err(KernelError::FileNotFound(_)) => {
+        Err(error) if matches!(error.condition(), KernelErrorCondition::FileNotFound(_)) => {
             // Directory doesn't exist - this is expected for a new table.
             // The storage layer will create the full path (including _delta_log/)
             // when the commit writes the first log file via write_json_file().
@@ -1277,7 +1280,7 @@ mod tests {
         CapturingReporter, assert_result_error_with_message, build_complex_nested_kernel_schema,
         field_with_generation_expression, install_thread_local_metrics_reporter,
     };
-    use crate::{Error, KernelError, Result};
+    use crate::{Error, KernelError, KernelErrorCondition, Result};
 
     fn test_schema() -> SchemaRef {
         schema_ref! { not_null "id": INTEGER }
@@ -1541,7 +1544,13 @@ mod tests {
         )
         .build(&SyncEngine::new(), Box::new(FileSystemCommitter::new()));
 
-        let is_unsupported = matches!(&result, Err(Error::Kernel(KernelError::Unsupported(_))));
+        let is_unsupported = matches!(
+            &result,
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Unsupported(_)
+            )
+        );
         assert!(is_unsupported);
         assert_result_error_with_message(result, "delta.generationExpression");
         Ok(())

@@ -26,8 +26,8 @@ use crate::table_configuration::TableConfiguration;
 use crate::table_features::{Operation, TableFeature, format_features};
 use crate::utils::require;
 use crate::{
-    DeltaError, Engine, EngineData, Error, KernelError, KernelResult, KernelResultIterator,
-    PredicateRef, Result, ResultIterator, RowVisitor, Version,
+    DeltaError, Engine, EngineData, Error, KernelError, KernelErrorCondition, KernelResult,
+    KernelResultIterator, PredicateRef, Result, ResultIterator, RowVisitor, Version,
 };
 
 #[cfg(test)]
@@ -486,10 +486,10 @@ impl RowVisitor for PreparePhaseVisitor<'_> {
     fn visit<'b>(&mut self, row_count: usize, getters: &[&'b dyn GetData<'b>]) -> KernelResult<()> {
         require!(
             getters.len() == 11,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of PreparePhaseVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
         for i in 0..row_count {
             if let Some(path) = getters[0].get_str(i, "add.path")? {
@@ -565,10 +565,10 @@ impl RowVisitor for FileActionSelectionVisitor<'_> {
     fn visit<'b>(&mut self, row_count: usize, getters: &[&'b dyn GetData<'b>]) -> KernelResult<()> {
         require!(
             getters.len() == 5,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of FileActionSelectionVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
 
         for i in 0..row_count {

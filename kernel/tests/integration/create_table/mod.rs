@@ -1,5 +1,6 @@
 //! Integration tests for the CreateTable API
 
+use delta_kernel::KernelErrorCondition;
 mod clustering;
 mod column_mapping;
 mod ctas;
@@ -292,8 +293,11 @@ async fn test_create_table_already_exists() -> delta_kernel::Result<()> {
     .build(engine.as_ref(), Box::new(FileSystemCommitter::new()));
 
     assert!(matches!(
-        result,
-        Err(delta_kernel::Error::Kernel(KernelError::TableAlreadyExistsAtPath(path))) if path == table_path
+        &(result),
+        Err(delta_kernel::Error::Kernel(kernel_error)) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::TableAlreadyExistsAtPath(path) if path == &table_path
+        )
     ));
 
     Ok(())

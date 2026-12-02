@@ -120,6 +120,7 @@ mod tests {
     use std::ptr::NonNull;
     use std::sync::{Arc, Mutex};
 
+    use delta_kernel::KernelErrorCondition;
     use delta_kernel::arrow::array::ffi::FFI_ArrowArray;
     use delta_kernel::plans::proto::{operation as proto, schema as proto_schema};
     use delta_kernel::schema::{DataType as KernelDataType, schema};
@@ -214,8 +215,11 @@ mod tests {
             panic!("execute_op should surface the engine failure");
         };
         assert!(
-            matches!((err).condition(), delta_kernel::KernelErrorCondition::Unsupported(msg) if msg == "kaboom"),
-            "expected KernelError::Unsupported(\"kaboom\"), got {err:?}"
+            matches!(
+                (err).condition(),
+                KernelErrorCondition::Unsupported(msg) if msg == "kaboom"
+            ),
+            "expected delta_kernel::KernelErrorCondition::Unsupported(\"kaboom\"), got {err:?}"
         );
     }
 
@@ -333,10 +337,7 @@ mod tests {
             panic!("invalid schema proto bytes should fail to decode");
         };
         assert!(
-            matches!(
-                (err).condition(),
-                delta_kernel::KernelErrorCondition::GenericError { .. }
-            ),
+            matches!((err).condition(), KernelErrorCondition::GenericError { .. }),
             "expected a proto decode error, got {err:?}"
         );
     }

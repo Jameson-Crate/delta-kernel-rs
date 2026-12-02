@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use delta_kernel::KernelErrorCondition;
 use rstest::rstest;
 use test_utils::assert_result_error_with_message;
 
@@ -1121,8 +1122,11 @@ fn typed_actions_validate_tags_and_convert_each_payload() {
     ];
     for action in &null_actions {
         assert!(matches!(
-            unsafe { action.try_to_kernel() },
-            Err(KernelError::Generic(_))
+            &(unsafe { action.try_to_kernel() }),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(_)
+            )
         ));
     }
 }

@@ -37,8 +37,8 @@ use crate::struct_patch::{ProjectionStructPatchBuilder, project_struct_preservin
 use crate::table_features::ColumnMappingMode;
 use crate::utils::{FoldWithOption as _, require};
 use crate::{
-    Engine, Error, ExpressionEvaluator, KernelError, KernelResult, KernelResultIterator, Result,
-    ResultIterator,
+    Engine, Error, ExpressionEvaluator, KernelError, KernelErrorCondition, KernelResult,
+    KernelResultIterator, Result, ResultIterator,
 };
 
 /// Read-time stats toggles consumed by [`ScanLogReplayProcessor`].
@@ -159,9 +159,9 @@ pub struct SerializableScanState {
 /// - Action Deduplication: Leverages the [`FileActionDeduplicator`] to ensure that for each unique
 ///   file (identified by its path and deletion vector unique ID), only the latest valid Add action
 ///   is processed.
-/// - Parse-error fallback: If transformation and data skipping return [`KernelError::ParseError`],
-///   deduplicates the raw batch first, then retries transformation and data skipping on the
-///   surviving actions.
+/// - Parse-error fallback: If transformation and data skipping return
+///   [`crate::KernelErrorCondition::ParseError`], deduplicates the raw batch first, then retries
+///   transformation and data skipping on the surviving actions.
 /// - Row StructPatch passthrough: Any user-provided row-level transformation expressions (e.g.
 ///   those derived from projection or filters) are preserved and passed through to the engine,
 ///   which applies them as part of its scan execution logic.
@@ -490,7 +490,7 @@ impl ScanLogReplayProcessor {
     ) -> KernelResult<Self> {
         // Deserialize internal state from json
         let internal_state: InternalScanState = serde_json::from_slice(&state.internal_state_blob)
-            .map_err(KernelError::MalformedJson)?;
+            .map_err(|error| KernelError::from(KernelErrorCondition::MalformedJson(error)))?;
         if let Some(schemas) = &internal_state.physical_stats_schemas {
             schemas.validate()?;
         }
@@ -747,10 +747,8 @@ impl<'a, D: Deduplicator> AddRemoveDedupVisitor<'a, D> {
                     self.state_info.column_mapping_mode,
                 )
                 .inspect_err(|error| {
-                    self.partition_parse_failed = matches!(
-                        error.condition(),
-                        crate::KernelErrorCondition::ParseError(..)
-                    );
+                    self.partition_parse_failed =
+                        matches!(error.condition(), KernelErrorCondition::ParseError(..));
                 })?
             }
             _ => Default::default(),
@@ -832,10 +830,10 @@ impl<D: Deduplicator> RowVisitor for AddRemoveDedupVisitor<'_, D> {
         let expected_getters = if is_log_batch { 12 } else { 8 };
         require!(
             getters.len() == expected_getters,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of AddRemoveDedupVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
 
         for row in 0..row_count {
@@ -1103,18 +1101,17 @@ impl ParallelLogReplayProcessor for ScanLogReplayProcessor {
         // This step transforms all Adds, including those superseded by Removes (dead Adds).
         // The transform for a dead Add may fail because it may have a different partition column
         // type. In that case, we get a ParseError and retry after deduplication.
-        let (pre_dedup_transform_result, pre_dedup_selection) = match self
-            .transform_and_data_skip(actions.as_ref(), is_log_batch)
-        {
-            Ok((transformed_actions, pre_dedup_selection)) => {
-                (Ok(transformed_actions), pre_dedup_selection)
-            }
-            Err(err) if matches!(err.condition(), crate::KernelErrorCondition::ParseError(..)) => {
-                should_retry_transform_and_data_skip = true;
-                (Err(err), vec![true; actions.len()])
-            }
-            Err(err) => return Err(Error::Kernel(err)),
-        };
+        let (pre_dedup_transform_result, pre_dedup_selection) =
+            match self.transform_and_data_skip(actions.as_ref(), is_log_batch) {
+                Ok((transformed_actions, pre_dedup_selection)) => {
+                    (Ok(transformed_actions), pre_dedup_selection)
+                }
+                Err(err) if matches!(err.condition(), KernelErrorCondition::ParseError(..)) => {
+                    should_retry_transform_and_data_skip = true;
+                    (Err(err), vec![true; actions.len()])
+                }
+                Err(err) => return Err(Error::Kernel(err)),
+            };
 
         // Step 2: Run deduplication visitor on RAW batch (needs add.path, remove.path, etc.)
         let deduplicator = CheckpointDeduplicator::try_new(
@@ -1220,18 +1217,17 @@ impl ScanLogReplayProcessor {
         // with ISNULL guards that keep rows with missing stats. For partition values, the
         // predicate is wrapped with OR(NOT is_add, pred) via guard_for_removes, so non-Add
         // rows always pass the partition filter regardless of null partition values.
-        let (pre_dedup_transform_result, pre_dedup_selection) = match self
-            .transform_and_data_skip(actions.as_ref(), is_log_batch)
-        {
-            Ok((transformed_actions, pre_dedup_selection)) => {
-                (Ok(transformed_actions), pre_dedup_selection)
-            }
-            Err(err) if matches!(err.condition(), crate::KernelErrorCondition::ParseError(..)) => {
-                should_retry_transform_and_data_skip = true;
-                (Err(err), vec![true; actions.len()])
-            }
-            Err(err) => return Err(Error::Kernel(err)),
-        };
+        let (pre_dedup_transform_result, pre_dedup_selection) =
+            match self.transform_and_data_skip(actions.as_ref(), is_log_batch) {
+                Ok((transformed_actions, pre_dedup_selection)) => {
+                    (Ok(transformed_actions), pre_dedup_selection)
+                }
+                Err(err) if matches!(err.condition(), KernelErrorCondition::ParseError(..)) => {
+                    should_retry_transform_and_data_skip = true;
+                    (Err(err), vec![true; actions.len()])
+                }
+                Err(err) => return Err(Error::Kernel(err)),
+            };
 
         // Step 2: Run deduplication visitor on RAW batch (needs add.path, remove.path, etc.)
         let deduplicator = FileActionDeduplicator::new(
@@ -1402,7 +1398,7 @@ mod tests {
     use crate::unit_test_utils::{assert_result_error_with_message, string_array_to_engine_data};
     use crate::{
         DeltaErrorCondition, Engine, EngineData, Error, Expression as Expr, ExpressionEvaluator,
-        ExpressionRef, KernelError, KernelResult, Result,
+        ExpressionRef, KernelError, KernelErrorCondition, KernelResult, Result,
     };
 
     /// Test evaluator that fails once before delegating, exposing both timed transform attempts.
@@ -1417,10 +1413,10 @@ mod tests {
         fn evaluate(&self, batch: &dyn EngineData) -> KernelResult<Box<dyn EngineData>> {
             std::thread::sleep(self.delay);
             if self.calls.fetch_add(1, Ordering::Relaxed) == 0 {
-                Err(KernelError::ParseError(
+                Err(KernelError::from(KernelErrorCondition::ParseError(
                     "retry".to_string(),
                     DataType::STRING,
-                ))
+                )))
             } else {
                 self.inner.evaluate(batch)
             }
@@ -1672,9 +1668,10 @@ mod tests {
                 .unwrap()
                 .downcast_ref::<KernelError>()
                 .unwrap();
-            assert!(
-                matches!(source.condition(), crate::KernelErrorCondition::ParseError(value, DataType::Primitive(_)) if value == raw)
-            );
+            assert!(matches!(
+                source.condition(),
+                KernelErrorCondition::ParseError(value, DataType::Primitive(_)) if value == raw
+            ));
         }
     }
 

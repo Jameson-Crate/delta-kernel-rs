@@ -4,8 +4,8 @@ use bytes::Bytes;
 use delta_kernel::object_store::path::Path;
 use delta_kernel::object_store::{self, DynObjectStore, ObjectStoreExt as _, PutMode};
 use delta_kernel::{
-    CancellationTokenRef, FileMeta, FileSlice, KernelError, KernelResult, KernelResultIterator,
-    StorageHandler, keep_listing,
+    CancellationTokenRef, FileMeta, FileSlice, KernelError, KernelErrorCondition, KernelResult,
+    KernelResultIterator, StorageHandler, keep_listing,
 };
 use futures::future::ready;
 use futures::stream::{self, BoxStream, StreamExt, TryStreamExt};
@@ -77,9 +77,9 @@ async fn list_from_impl(
     } else {
         let mut parts = offset.parts().collect_vec();
         if parts.pop().is_none() {
-            return Err(KernelError::Generic(format!(
+            return Err(KernelError::from(KernelErrorCondition::Generic(format!(
                 "Offset path must not be a root directory. Got: '{path}'",
-            )));
+            ))));
         }
         Path::from_iter(parts)
     };
@@ -95,7 +95,9 @@ async fn list_from_impl(
             location
                 .path_segments_mut()
                 .map_err(|()| {
-                    KernelError::InvalidTableLocation(format!("Invalid listing URL: {path}"))
+                    KernelError::from(KernelErrorCondition::InvalidTableLocation(format!(
+                        "Invalid listing URL: {path}"
+                    )))
                 })?
                 .clear()
                 .extend(meta.location.parts());
@@ -134,10 +136,14 @@ async fn read_files_impl(
             // already escaped path segments do not get escaped again.
             let path = if url.scheme() == "file" {
                 let file_path = url.to_file_path().map_err(|_| {
-                    KernelError::InvalidTableLocation(format!("Invalid file URL: {url}"))
+                    KernelError::from(KernelErrorCondition::InvalidTableLocation(format!(
+                        "Invalid file URL: {url}"
+                    )))
                 })?;
                 Path::from_absolute_path(file_path).map_err(|e| {
-                    KernelError::InvalidTableLocation(format!("Invalid file path: {e}"))
+                    KernelError::from(KernelErrorCondition::InvalidTableLocation(format!(
+                        "Invalid file path: {e}"
+                    )))
                 })?
             } else {
                 Path::from_url_path(url.path())?
@@ -174,7 +180,7 @@ async fn copy_atomic_impl(
         .await
         .map_err(|e| match e {
             object_store::Error::AlreadyExists { .. } => {
-                KernelError::FileAlreadyExists(dest_path.into())
+                KernelError::from(KernelErrorCondition::FileAlreadyExists(dest_path.into()))
             }
             e => e.into(),
         })?;
@@ -195,7 +201,9 @@ async fn put_impl(
     };
     let result = store.put_opts(&path, data.into(), put_mode.into()).await;
     result.map_err(|e| match e {
-        object_store::Error::AlreadyExists { .. } => KernelError::FileAlreadyExists(path.into()),
+        object_store::Error::AlreadyExists { .. } => {
+            KernelError::from(KernelErrorCondition::FileAlreadyExists(path.into()))
+        }
         e => e.into(),
     })?;
     Ok(())
@@ -328,7 +336,7 @@ mod tests {
     use delta_kernel::object_store::local::LocalFileSystem;
     use delta_kernel::object_store::memory::InMemory;
     use delta_kernel::schema::schema_ref;
-    use delta_kernel::{Engine as _, Snapshot};
+    use delta_kernel::{Engine as _, KernelErrorCondition, Snapshot};
     use delta_kernel_default_engine_test_utils::current_time_duration;
     use itertools::Itertools;
     use test_utils::{create_table_and_load_snapshot, delta_path_for_version};
@@ -520,8 +528,10 @@ mod tests {
             .unwrap_err();
 
         assert!(
-            matches!((&error).condition(), delta_kernel::KernelErrorCondition::InvalidTableLocation(message)
-                if message == "Invalid listing URL: mailto:table/"),
+            matches!(
+                error.condition(),
+                KernelErrorCondition::InvalidTableLocation(message) if message == "Invalid listing URL: mailto:table/"
+            ),
             "unexpected error: {error:?}"
         );
     }
@@ -756,8 +766,11 @@ mod tests {
 
         // copy to existing fails
         assert!(matches!(
-            handler.copy_atomic(&src_url, &dest_url),
-            Err(KernelError::FileAlreadyExists(_))
+            &(handler.copy_atomic(&src_url, &dest_url)),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::FileAlreadyExists(_)
+            )
         ));
 
         // copy from non-existing fails
@@ -798,7 +811,13 @@ mod tests {
         let missing_url = Url::from_file_path(tmp.path().join("missing.txt")).unwrap();
         let result = handler.head(&missing_url);
 
-        assert!(matches!(result, Err(KernelError::FileNotFound(_))));
+        assert!(matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::FileNotFound(_)
+            )
+        ));
     }
 
     #[test]
@@ -830,8 +849,11 @@ mod tests {
         // Second put with overwrite=false should fail
         let new_data = Bytes::from("updated");
         assert!(matches!(
-            handler.put(&file_url, new_data.clone(), false),
-            Err(KernelError::FileAlreadyExists(_))
+            &(handler.put(&file_url, new_data.clone(), false)),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::FileAlreadyExists(_)
+            )
         ));
 
         // Put with overwrite=true should succeed
@@ -858,8 +880,11 @@ mod tests {
         handler.delete(&file_url).unwrap();
 
         assert!(matches!(
-            handler.head(&file_url),
-            Err(KernelError::FileNotFound(_))
+            &(handler.head(&file_url)),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::FileNotFound(_)
+            )
         ));
     }
 
@@ -869,8 +894,11 @@ mod tests {
 
         let missing_url = Url::from_file_path(tmp.path().join("missing.txt")).unwrap();
         assert!(matches!(
-            handler.head(&missing_url),
-            Err(KernelError::FileNotFound(_))
+            &(handler.head(&missing_url)),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::FileNotFound(_)
+            )
         ));
         handler.delete(&missing_url).unwrap();
     }
@@ -883,10 +911,22 @@ mod tests {
         let token: CancellationTokenRef = Arc::new(test_utils::TestCancellationToken::cancelled());
 
         let listed = handler.list_from_with_cancellation(&url, None, Some(token.clone()));
-        assert!(matches!(listed, Err(KernelError::Cancelled)));
+        assert!(matches!(
+            &(listed),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
+        ));
 
         let read = handler.read_files_with_cancellation(vec![(url, None)], Some(token));
-        assert!(matches!(read, Err(KernelError::Cancelled)));
+        assert!(matches!(
+            &(read),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
+        ));
     }
 
     // Upper-bound comparison uses percent-decoded paths, so a caller-built bound that still

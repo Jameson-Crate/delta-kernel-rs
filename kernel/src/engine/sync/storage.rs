@@ -129,10 +129,10 @@ mod tests {
     use url::Url;
 
     use super::SyncStorageHandler;
-    use crate::StorageHandler;
     use crate::object_store::ObjectStoreExt as _;
     use crate::object_store::memory::InMemory;
     use crate::utils::current_time_duration;
+    use crate::{KernelErrorCondition, StorageHandler};
 
     /// generate json filenames that follow the spec (numbered padded to 20 chars)
     fn get_json_filename(index: usize) -> String {
@@ -281,7 +281,7 @@ mod tests {
         let url = Url::from_file_path(tmp_dir.path().join("missing.json")).unwrap();
         assert!(matches!(
             (storage.head(&url).unwrap_err()).condition(),
-            crate::KernelErrorCondition::FileNotFound(_)
+            KernelErrorCondition::FileNotFound(_)
         ));
     }
 
@@ -322,7 +322,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             err.condition(),
-            crate::KernelErrorCondition::FileAlreadyExists(_)
+            KernelErrorCondition::FileAlreadyExists(_)
         ));
 
         // With overwrite, it should succeed.
@@ -349,7 +349,7 @@ mod tests {
 
         assert!(matches!(
             (storage.head(&url).unwrap_err()).condition(),
-            crate::KernelErrorCondition::FileNotFound(_)
+            KernelErrorCondition::FileNotFound(_)
         ));
     }
 
@@ -361,7 +361,7 @@ mod tests {
 
         assert!(matches!(
             (storage.head(&url).unwrap_err()).condition(),
-            crate::KernelErrorCondition::FileNotFound(_)
+            KernelErrorCondition::FileNotFound(_)
         ));
         storage.delete(&url).unwrap();
     }

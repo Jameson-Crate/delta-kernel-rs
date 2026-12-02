@@ -918,7 +918,8 @@ impl MapToStructOptions {
 ///
 /// Non-empty geometry and geography values are unsupported. Struct, array, map, and variant target
 /// fields are not primitive partition types and are rejected. Any other unparseable non-empty value
-/// returns [`KernelError::ParseError`] and fails evaluation; it does not silently become null.
+/// returns [`crate::KernelErrorCondition::ParseError`] and fails evaluation; it does not silently
+/// become null.
 ///
 /// # Implementing this expression
 ///

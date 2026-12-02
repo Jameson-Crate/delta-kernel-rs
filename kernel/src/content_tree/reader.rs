@@ -54,8 +54,8 @@ use crate::schema::{
 use crate::table_features::column_mapping_mode;
 use crate::utils::require;
 use crate::{
-    Engine, ExpressionEvaluator, FileDataReadResultIterator, FileMeta, KernelError, KernelResult,
-    KernelResultIterator, Result,
+    Engine, ExpressionEvaluator, FileDataReadResultIterator, FileMeta, KernelError,
+    KernelErrorCondition, KernelResult, KernelResultIterator, Result,
 };
 
 /// Reads the `Add` actions for every live data file in an AMT checkpoint's content tree.
@@ -70,7 +70,7 @@ use crate::{
 /// - `checkpoint`: the AMT `checkpoint` action whose content tree to read.
 /// - `ctx`: the per-read values the entries cannot supply (see [`ReadContext`]).
 /// - `cancellation_token`: when cancelled, stops the manifest reads with
-///   [`KernelError::Cancelled`].
+///   [`crate::KernelErrorCondition::Cancelled`].
 ///
 /// # Returns
 /// An iterator of `Add`-action batches (schema [`ReadContext::add_schema`]) whose selection vectors
@@ -752,13 +752,15 @@ impl LeafToAddActions {
                 let location = leaf.file_meta.location.to_string();
                 let context =
                     LeafReadContext::new(engine, &leaf.parent_info, leaf.manifest_dv, ctx)
-                        .map_err(|e| match e.condition() {
-                            crate::KernelErrorCondition::MissingData(msg) => {
-                                KernelError::missing_data(format!(
-                                    "{msg} (leaf manifest '{location}')"
-                                ))
-                            }
-                            _ => e,
+                        .map_err(|e| {
+                            e.map_condition(|condition| match condition {
+                                KernelErrorCondition::MissingData(msg) => {
+                                    KernelErrorCondition::MissingData(format!(
+                                        "{msg} (leaf manifest '{location}')"
+                                    ))
+                                }
+                                other => other,
+                            })
                         })?;
                 Ok(((location, context), leaf.file_meta))
             })
@@ -1427,7 +1429,9 @@ mod tests {
     use crate::schema::{StructType, schema_ref};
     use crate::unit_test_utils::adaptive_metadata_fixtures::checkpoint_action_with_root;
     use crate::unit_test_utils::{TestCancellationToken, assert_result_error_with_message};
-    use crate::{Error, FileSize, ParquetFooter, ParquetHandler, PredicateRef};
+    use crate::{
+        Error, FileSize, KernelErrorCondition, ParquetFooter, ParquetHandler, PredicateRef,
+    };
 
     /// The [`ReadContext`] the tests read against; [`expected_add_row`] reads its values back.
     /// Non-default values so a hard-coded `modificationTime` / `dataChange` would fail.
@@ -2605,8 +2609,11 @@ mod tests {
 
         let cancelled = Arc::new(TestCancellationToken::cancelled());
         assert!(matches!(
-            read(cancelled),
-            Err(Error::Kernel(KernelError::Cancelled))
+            &(read(cancelled)),
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
         ));
 
         let token = Arc::new(TestCancellationToken::default());
@@ -2614,7 +2621,13 @@ mod tests {
         token.cancel();
         // The root manifest is read eagerly, so only the leaf read is stopped.
         assert!(batches.next().unwrap().is_ok());
-        assert!(matches!(batches.next(), Some(Err(KernelError::Cancelled))));
+        assert!(matches!(
+            &(batches.next()),
+            Some(Err(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
+        ));
     }
 
     #[test]

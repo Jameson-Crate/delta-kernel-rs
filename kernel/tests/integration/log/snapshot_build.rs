@@ -10,7 +10,7 @@ use delta_kernel::snapshot::{
     CheckpointWriteResult, ChecksumWriteResult, IncrementalReplay, SnapshotBuilder,
 };
 use delta_kernel::transaction::create_table::create_table;
-use delta_kernel::{KernelError, KernelErrorCondition, KernelResult, Snapshot, Version};
+use delta_kernel::{KernelErrorCondition, KernelResult, Snapshot, Version};
 use rstest::rstest;
 use serde_json::json;
 use test_utils::delta_kernel_default_engine::DefaultEngine;
@@ -148,10 +148,6 @@ async fn snapshot_schema_nesting_boundary(
     );
     let delta_kernel::Error::Kernel(error) = result.unwrap_err() else {
         panic!("expected a kernel error");
-    };
-    let error = match error {
-        KernelError::Backtraced { source, .. } => *source,
-        error => error,
     };
     assert!(matches!(error.condition(), KernelErrorCondition::Schema(_)));
     Ok(())

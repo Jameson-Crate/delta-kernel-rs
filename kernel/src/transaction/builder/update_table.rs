@@ -668,7 +668,7 @@ mod tests {
     use crate::transaction::create_table::create_table;
     use crate::transaction::{SchemaOperation, UpdateTableOperation};
     use crate::unit_test_utils::{copy_test_table, load_test_table, test_schema_flat};
-    use crate::{Engine, Error, KernelError, Result, SnapshotRef};
+    use crate::{Engine, Error, KernelError, KernelErrorCondition, Result, SnapshotRef};
 
     #[rstest]
     #[case::write(UpdateTableOperation::Write)]
@@ -897,10 +897,13 @@ mod tests {
             .build(engine.as_ref(), Box::new(FileSystemCommitter::new()))
             .unwrap_err();
 
-        assert!(
-            matches!(&error, Error::Kernel(KernelError::InvalidTransactionState(message))
-            if message == &format!("custom operation name '{operation}' is reserved"))
-        );
+        assert!(matches!(
+            &error,
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(message) if message == &format!("custom operation name '{operation}' is reserved")
+            )
+        ));
         Ok(())
     }
 
@@ -1205,8 +1208,10 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             &error,
-            Error::Kernel(KernelError::InvalidTransactionState(message))
-            if message.contains("Cannot set and unset the same table property")
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(message) if message.contains("Cannot set and unset the same table property")
+            )
         ));
         Ok(())
     }
@@ -1256,8 +1261,10 @@ mod tests {
 
         assert!(matches!(
             &error,
-            Error::Kernel(KernelError::InvalidTransactionState(message))
-            if message == "blind append cannot include property changes"
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(message) if message == "blind append cannot include property changes"
+            )
         ));
         Ok(())
     }
@@ -1300,8 +1307,10 @@ mod tests {
 
         assert!(matches!(
             &error,
-            Error::Kernel(KernelError::InvalidTransactionState(message))
-            if message == "blind append cannot include property changes"
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(message) if message == "blind append cannot include property changes"
+            )
         ));
         Ok(())
     }
@@ -1315,10 +1324,10 @@ mod tests {
             .with_schema_changes(std::iter::from_fn(|| None::<SchemaOperation>))
             .unwrap_err();
 
-        assert!(
-            matches!(&error.condition(), crate::KernelErrorCondition::Generic(message)
-            if message == "with_schema_changes requires at least one schema operation")
-        );
+        assert!(matches!(
+            &error.condition(),
+            KernelErrorCondition::Generic(message) if message == "with_schema_changes requires at least one schema operation"
+        ));
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1389,10 +1398,10 @@ mod tests {
             .update_table(operation, "test-engine", true)
             .with_schema_changes([])
             .unwrap_err();
-        assert!(
-            matches!(&error.condition(), crate::KernelErrorCondition::Generic(message)
-            if message == "with_schema_changes requires at least one schema operation")
-        );
+        assert!(matches!(
+            &error.condition(),
+            KernelErrorCondition::Generic(message) if message == "with_schema_changes requires at least one schema operation"
+        ));
     }
 
     #[apply(schema_validation_tables_and_operations)]
@@ -1410,10 +1419,13 @@ mod tests {
         let result = builder.build(engine.as_ref(), Box::new(FileSystemCommitter::new()));
         if operation == UpdateTableOperation::AlterTable {
             let error = result.unwrap_err();
-            assert!(
-                matches!(&error, Error::Kernel(KernelError::InvalidTransactionState(message))
-                if message == "ALTER TABLE requires at least one table change")
-            );
+            assert!(matches!(
+                &error,
+                Error::Kernel(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::InvalidTransactionState(message) if message == "ALTER TABLE requires at least one table change"
+                )
+            ));
         } else {
             let transaction = result.expect("non-ALTER transactions do not require schema changes");
             assert_eq!(transaction.operation, operation.into());
@@ -1460,9 +1472,13 @@ mod tests {
             let error = result.unwrap_err();
             let expected =
                 format!("Schema changes are not yet supported on tables with {feature} enabled");
-            assert!(
-                matches!(&error, Error::Kernel(KernelError::Unsupported(message)) if message == &expected)
-            );
+            assert!(matches!(
+                &error,
+                Error::Kernel(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Unsupported(message) if message == &expected
+                )
+            ));
         } else {
             let transaction = result.expect("supported schema changes must build successfully");
             assert_eq!(transaction.operation, operation.into());
@@ -1509,10 +1525,10 @@ mod tests {
             1
         );
         let error = builder.with_schema_changes([]).unwrap_err();
-        assert!(
-            matches!(&error.condition(), crate::KernelErrorCondition::Generic(message)
-            if message == "with_schema_changes requires at least one schema operation")
-        );
+        assert!(matches!(
+            &error.condition(),
+            KernelErrorCondition::Generic(message) if message == "with_schema_changes requires at least one schema operation"
+        ));
     }
 
     #[test]
@@ -1610,7 +1626,10 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             &error,
-            Error::Kernel(KernelError::InvalidTransactionState(_))
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(_)
+            )
         ));
         assert!(error.to_string().contains(expected), "{error}");
         Ok(())
@@ -1669,10 +1688,13 @@ mod tests {
         }
         assert!(!transaction.data_change);
         let error = transaction.commit(engine.as_ref()).unwrap_err();
-        assert!(
-            matches!(&error, Error::Kernel(KernelError::InvalidTransactionState(message))
-            if message == "ALTER TABLE cannot include data-file actions")
-        );
+        assert!(matches!(
+            &error,
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(message) if message == "ALTER TABLE cannot include data-file actions"
+            )
+        ));
         Ok(())
     }
 
@@ -1690,10 +1712,13 @@ mod tests {
         let result = builder.build(&engine, Box::new(FileSystemCommitter::new()));
         if data_change {
             let error = result.unwrap_err();
-            assert!(
-                matches!(&error, Error::Kernel(KernelError::InvalidTransactionState(message))
-                if message == "ALTER TABLE requires data_change to be false")
-            );
+            assert!(matches!(
+                &error,
+                Error::Kernel(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::InvalidTransactionState(message) if message == "ALTER TABLE requires data_change to be false"
+                )
+            ));
         } else {
             let transaction = result?;
             assert!(!transaction.data_change);
@@ -1713,10 +1738,13 @@ mod tests {
             .build(engine.as_ref(), Box::new(FileSystemCommitter::new()))?;
         transaction.data_change = true;
         let error = transaction.commit(engine.as_ref()).unwrap_err();
-        assert!(
-            matches!(&error, Error::Kernel(KernelError::InvalidTransactionState(message))
-            if message == "ALTER TABLE requires data_change to be false")
-        );
+        assert!(matches!(
+            &error,
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(message) if message == "ALTER TABLE requires data_change to be false"
+            )
+        ));
         Ok(())
     }
 
@@ -1790,7 +1818,10 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             &error,
-            Error::Kernel(KernelError::InvalidTransactionState(_))
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(_)
+            )
         ));
         assert!(error.to_string().contains(expected), "{error}");
         Ok(())

@@ -4,7 +4,7 @@ use delta_kernel::committer::FileSystemCommitter;
 use delta_kernel::object_store::ObjectStoreExt as _;
 use delta_kernel::object_store::path::Path;
 use delta_kernel::transaction::UpdateTableOperation;
-use delta_kernel::{KernelError, Snapshot};
+use delta_kernel::{KernelErrorCondition, Snapshot};
 use itertools::Itertools;
 use rstest::rstest;
 use serde_json::{Deserializer, json};
@@ -31,11 +31,14 @@ async fn test_write_txn_actions(
         // can't have duplicate app_id in same transaction
         let snapshot = Snapshot::builder_for(table_url.clone()).build(&engine)?;
         assert!(matches!(
-            snapshot.clone().update_table(UpdateTableOperation::Write, "test-engine", true)
-                .with_transaction_id("app_id1".to_string(), 0)
-                .with_transaction_id("app_id1".to_string(), 1)
-                .build(&engine, Box::new(FileSystemCommitter::new())),
-            Err(delta_kernel::Error::Kernel(KernelError::InvalidTransactionState(msg))) if msg.contains("app_id app_id1")
+            &(snapshot.clone().update_table(UpdateTableOperation::Write, "test-engine", true)
+                        .with_transaction_id("app_id1".to_string(), 0)
+                        .with_transaction_id("app_id1".to_string(), 1)
+                        .build(&engine, Box::new(FileSystemCommitter::new()))),
+            Err(delta_kernel::Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTransactionState(msg) if msg.contains("app_id app_id1")
+            )
         ));
 
         if after_build {

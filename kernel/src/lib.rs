@@ -649,19 +649,22 @@ pub trait StorageHandler: AsAny {
         Ok(Box::new(CancellableIterator::new(iter, cancellation_token)))
     }
 
-    /// Copy a file atomically from source to destination. If the destination file already exists,
-    /// it must return Err(KernelError::FileAlreadyExists).
+    /// Copies a file atomically from source to destination.
+    ///
+    /// If the destination already exists, returns an error with the
+    /// [`KernelErrorCondition::FileAlreadyExists`] condition.
     fn copy_atomic(&self, src: &Url, dest: &Url) -> KernelResult<()>;
 
     /// Write data to the specified path.
     ///
     /// If `overwrite` is false and the file already exists, this must return
-    /// `Err(KernelError::FileAlreadyExists)`.
+    /// an error with the [`KernelErrorCondition::FileAlreadyExists`] condition.
     fn put(&self, path: &Url, data: Bytes, overwrite: bool) -> KernelResult<()>;
 
     /// Perform a HEAD request for the given file at a Url, returning the file metadata.
     ///
-    /// If the file does not exist, this must return an `Err` with [`KernelError::FileNotFound`].
+    /// If the file does not exist, this must return an `Err` with
+    /// [`crate::KernelErrorCondition::FileNotFound`].
     fn head(&self, path: &Url) -> KernelResult<FileMeta>;
 
     /// Delete the file at the given path.
@@ -859,8 +862,8 @@ pub trait JsonHandler: AsAny {
     ///
     /// # Errors
     ///
-    /// Returns [`KernelError::FileAlreadyExists`] when `overwrite` is false and the destination
-    /// exists, or another error when serialization or storage fails.
+    /// Returns [`crate::KernelErrorCondition::FileAlreadyExists`] when `overwrite` is false and the
+    /// destination exists, or another error when serialization or storage fails.
     fn write_json_file(
         &self,
         path: &Url,
@@ -1209,7 +1212,8 @@ pub trait Engine: AsAny {
     ///
     /// # Errors
     ///
-    /// Returns [`KernelError::Unsupported`] when [`plan_executor`](Self::plan_executor) is `None`.
+    /// Returns [`crate::KernelErrorCondition::Unsupported`] when
+    /// [`plan_executor`](Self::plan_executor) is `None`.
     #[cfg(feature = "declarative-plans")]
     fn require_plan_executor(&self) -> KernelResult<Arc<dyn PlanExecutor>> {
         self.plan_executor()

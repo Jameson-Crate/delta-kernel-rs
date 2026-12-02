@@ -223,8 +223,8 @@ fn named_collections_use_manual_decoders(
     batches.push(Err(KernelError::generic("late decoder error")));
     let error = collect(batches).unwrap_err();
     assert!(matches!(
-        error.condition(), KernelErrorCondition::Generic(message)
-            if message == "decoder rejected row"
+        error.condition(),
+        KernelErrorCondition::Generic(message) if message == "decoder rejected row"
     ));
 }
 

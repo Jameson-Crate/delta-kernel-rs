@@ -48,7 +48,7 @@ use crate::table_features::{
 use crate::table_properties::{COLUMN_MAPPING_MODE, TableProperties};
 use crate::transforms::SchemaTransform as _;
 use crate::utils::require;
-use crate::{DeltaError, Error, KernelError, KernelResult, Result, Version};
+use crate::{DeltaError, Error, KernelError, KernelErrorCondition, KernelResult, Result, Version};
 
 /// Logical and physical schemas for the structured statistics emitted by a scan.
 ///
@@ -1217,9 +1217,11 @@ impl TableConfiguration {
         // MIN_VALID_RW_VERSION..=MAX_VALID_WRITER_VERSION
         require!(
             self.protocol.min_writer_version() >= MIN_VALID_RW_VERSION,
-            Error::Kernel(KernelError::InvalidProtocol(format!(
-                "min_writer_version must be >= {MIN_VALID_RW_VERSION}, got {}",
-                self.protocol.min_writer_version()
+            Error::Kernel(KernelError::from(KernelErrorCondition::InvalidProtocol(
+                format!(
+                    "min_writer_version must be >= {MIN_VALID_RW_VERSION}, got {}",
+                    self.protocol.min_writer_version()
+                )
             )))
         );
         // Version check: kernel supports writer versions 1..=MAX_VALID_WRITER_VERSION
@@ -1467,7 +1469,7 @@ mod test {
         test_schema_with_array_and_column_mapping, test_schema_with_map,
         test_schema_with_map_and_column_mapping,
     };
-    use crate::{DeltaErrorCondition, Error, KernelError};
+    use crate::{DeltaErrorCondition, Error, KernelError, KernelErrorCondition};
 
     #[rstest]
     fn collations_feature_without_annotations_requires_only_domain_metadata_for_writes(
@@ -1748,9 +1750,21 @@ mod test {
         fn for_table_config(table_config: &TableConfiguration) -> Self {
             match table_config.ensure_operation_supported(Operation::Write) {
                 Ok(()) => Self::Supported,
-                Err(Error::Kernel(KernelError::InvalidProtocol(_))) => Self::InvalidProtocol,
-                Err(Error::Kernel(KernelError::Schema(_))) => Self::InvalidSchema,
-                Err(Error::Kernel(KernelError::Unsupported(_))) => Self::Unsupported,
+                Err(Error::Kernel(error))
+                    if matches!(error.condition(), KernelErrorCondition::InvalidProtocol(_)) =>
+                {
+                    Self::InvalidProtocol
+                }
+                Err(Error::Kernel(error))
+                    if matches!(error.condition(), KernelErrorCondition::Schema(_)) =>
+                {
+                    Self::InvalidSchema
+                }
+                Err(Error::Kernel(error))
+                    if matches!(error.condition(), KernelErrorCondition::Unsupported(_)) =>
+                {
+                    Self::Unsupported
+                }
                 Err(err) => panic!("unexpected write error: {err:?}"),
             }
         }
@@ -2399,8 +2413,11 @@ mod test {
         assert!(table_config.is_feature_supported(&TableFeature::InCommitTimestamp));
         assert!(table_config.is_feature_enabled(&TableFeature::InCommitTimestamp));
         assert!(matches!(
-            table_config.in_commit_timestamp_enablement(),
-            Err(KernelError::Generic(msg)) if msg.contains("In-commit timestamp enabled, but enablement timestamp is missing")
+            &(table_config.in_commit_timestamp_enablement()),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(msg) if msg.contains("In-commit timestamp enabled, but enablement timestamp is missing")
+            )
         ));
     }
     #[test]

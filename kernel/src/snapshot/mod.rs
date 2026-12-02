@@ -78,8 +78,8 @@ use crate::table_properties::TableProperties;
 use crate::transaction::{UpdateTableOperation, UpdateTableTransactionBuilder};
 use crate::utils::require;
 use crate::{
-    DeltaError, Engine, Error, KernelError, KernelResult, KernelResultIterator,
-    LogCompactionWriter, Result, Version,
+    DeltaError, Engine, Error, KernelError, KernelErrorCondition, KernelResult,
+    KernelResultIterator, LogCompactionWriter, Result, Version,
 };
 
 #[cfg(all(test, feature = "adaptive-metadata-in-dev"))]
@@ -205,10 +205,13 @@ impl std::fmt::Debug for Snapshot {
     }
 }
 
-/// Build a [`KernelError::ChecksumWriteUnsupported`] for a resolution root that could not yield a
-/// writable CRC. `reason` completes the sentence "Cannot resolve a CRC to write: ...".
+/// Build a [`crate::KernelErrorCondition::ChecksumWriteUnsupported`] for a resolution root that
+/// could not yield a writable CRC. `reason` completes the sentence "Cannot resolve a CRC to write:
+/// ...".
 fn unresolved_crc(reason: &str) -> KernelError {
-    KernelError::ChecksumWriteUnsupported(format!("Cannot resolve a CRC to write: {reason}"))
+    KernelError::from(KernelErrorCondition::ChecksumWriteUnsupported(format!(
+        "Cannot resolve a CRC to write: {reason}"
+    )))
 }
 
 /// Table configuration, validated [`SnapshotCrc`], and (under AMT) checkpoint-action resolution
@@ -238,8 +241,8 @@ impl Snapshot {
     /// to a more recent version.
     ///
     /// If a snapshot hint omitted original commits in favor of compaction commits, building from
-    /// that snapshot returns [`KernelError::OriginalCommitsUnavailable`] unless the same
-    /// version is explicitly requested. This also applies to a refresh without a target
+    /// that snapshot returns [`crate::KernelErrorCondition::OriginalCommitsUnavailable`] unless the
+    /// same version is explicitly requested. This also applies to a refresh without a target
     /// version, even if the table has not changed. Load a fresh snapshot with
     /// [`Self::builder_for`] to refresh it.
     pub fn builder_from(existing_snapshot: SnapshotRef) -> IncrementalSnapshotBuilder {
@@ -459,7 +462,7 @@ impl Snapshot {
     /// Returns an error if `lastManifestCommit` or the manifest commit cannot be read, or if the
     /// pointer and the log disagree. On an AMT-enabled snapshot, the pointer comes only from the
     /// CRC or the `commitInfo` at this version, so a snapshot with neither (a classic checkpoint
-    /// without its commit) yields [`KernelError::MissingVersion`].
+    /// without its commit) yields [`crate::KernelErrorCondition::MissingVersion`].
     #[cfg(feature = "adaptive-metadata-in-dev")]
     pub(crate) fn latest_checkpoint_action(
         &self,
@@ -616,7 +619,7 @@ impl Snapshot {
                 .read_protocol_metadata_opt(engine, base_crc.as_ref())
                 .map_err(
                     |error| match (error.condition(), log_segment.checkpoint_version) {
-                        (KernelError::FileNotFound(_), Some(checkpoint)) => {
+                        (KernelErrorCondition::FileNotFound(_), Some(checkpoint)) => {
                             Error::Delta(DeltaError::log_file_not_found(
                                 log_segment.end_version,
                                 checkpoint,
@@ -639,9 +642,17 @@ impl Snapshot {
         };
         let (metadata, protocol) = match (metadata, protocol) {
             (Some(metadata), Some(protocol)) => (metadata, protocol),
-            (None, Some(_)) => return fail(KernelError::MissingMetadata),
-            (Some(_), None) => return fail(KernelError::MissingProtocol),
-            (None, None) => return fail(KernelError::MissingMetadataAndProtocol),
+            (None, Some(_)) => {
+                return fail(KernelError::from(KernelErrorCondition::MissingMetadata));
+            }
+            (Some(_), None) => {
+                return fail(KernelError::from(KernelErrorCondition::MissingProtocol));
+            }
+            (None, None) => {
+                return fail(KernelError::from(
+                    KernelErrorCondition::MissingMetadataAndProtocol,
+                ));
+            }
         };
         emit_protocol_metadata_load(metric_context, source, pm_start.elapsed());
         debug!(
@@ -771,8 +782,8 @@ impl Snapshot {
     /// # Errors
     ///
     /// Returns an error if the total commit file size exceeds [`u64::MAX`].
-    /// Returns [`KernelError::OriginalCommitsUnavailable`] if the hint omits original commits
-    /// covered by compaction commits.
+    /// Returns [`crate::KernelErrorCondition::OriginalCommitsUnavailable`] if the hint omits
+    /// original commits covered by compaction commits.
     pub fn log_segment_stats(&self) -> KernelResult<LogSegmentStats> {
         self.log_segment.stats()
     }
@@ -1469,8 +1480,8 @@ impl Snapshot {
     ///
     /// # Errors
     ///
-    /// Returns [`KernelError::MissingVersion`] when this version's commit file must be read but is
-    /// not in the log segment, or an error if the file cannot be read.
+    /// Returns [`crate::KernelErrorCondition::MissingVersion`] when this version's commit file must
+    /// be read but is not in the log segment, or an error if the file cannot be read.
     #[cfg(feature = "adaptive-metadata-in-dev")]
     #[instrument(parent = &self.span, name = "snap.last_manifest_commit", skip_all, err)]
     pub(crate) fn last_manifest_commit(
@@ -1504,7 +1515,11 @@ impl Snapshot {
                 Some(commit_file_meta) => {
                     commit_file_meta.read_ict_and_last_manifest_commit(engine)?
                 }
-                None => return Err(KernelError::MissingVersion(self.version())),
+                None => {
+                    return Err(KernelError::from(KernelErrorCondition::MissingVersion(
+                        self.version(),
+                    )));
+                }
             };
         // A concurrent caller may win the race to fill the cell; both read the same file.
         let _ = self.last_manifest_commit.set(last_manifest_commit.clone());
@@ -1550,12 +1565,12 @@ impl Snapshot {
             .as_ref()
             .ok_or_else(|| {
                 if !self.log_segment.has_complete_original_commits() {
-                    KernelError::OriginalCommitsUnavailable {
+                    KernelError::from(KernelErrorCondition::OriginalCommitsUnavailable {
                         start_version: self.version(),
                         end_version: self.version(),
-                    }
+                    })
                 } else {
-                    KernelError::MissingVersion(self.version())
+                    KernelError::from(KernelErrorCondition::MissingVersion(self.version()))
                 }
             })
     }
@@ -1737,7 +1752,7 @@ impl Snapshot {
         {
             Ok(file_meta) => Ok(file_meta),
             Err(error) => match error.condition() {
-                crate::KernelErrorCondition::FileNotFound(path) => {
+                KernelErrorCondition::FileNotFound(path) => {
                     let config = self.table_configuration().metadata().configuration();
                     Err(Error::Delta(DeltaError::truncated_transaction_log(
                         path.clone(),
@@ -1776,11 +1791,11 @@ impl Snapshot {
     /// # Errors
     ///
     /// - If Kernel does not support reading or writing the table.
-    /// - [`KernelError::ChecksumWriteUnsupported`] if no CRC can be resolved for this version, if
-    ///   the resolved CRC's `file_stats_state` is `Indeterminate` (a non-incremental operation like
-    ///   Manual Update, or a counted file action with a missing size; recoverable with a full state
-    ///   reconstruction in the future), or if `delta.enableInCommitTimestamps` is `true` but
-    ///   `inCommitTimestampOpt` is absent.
+    /// - [`crate::KernelErrorCondition::ChecksumWriteUnsupported`] if no CRC can be resolved for
+    ///   this version, if the resolved CRC's `file_stats_state` is `Indeterminate` (a
+    ///   non-incremental operation like Manual Update, or a counted file action with a missing
+    ///   size; recoverable with a full state reconstruction in the future), or if
+    ///   `delta.enableInCommitTimestamps` is `true` but `inCommitTimestampOpt` is absent.
     /// - The underlying read error if in-commit timestamps are enabled but the timestamp cannot be
     ///   read from the commit file.
     /// - I/O errors from the engine's storage handler if the write fails.
@@ -1827,7 +1842,12 @@ impl Snapshot {
                 tracing::Span::current().record("bytes_written", bytes_written);
                 Ok((ChecksumWriteResult::Written, new_snapshot))
             }
-            Err(KernelError::FileAlreadyExists(_)) => {
+            Err(error)
+                if matches!(
+                    error.condition(),
+                    KernelErrorCondition::FileAlreadyExists(_)
+                ) =>
+            {
                 info!(
                     "Another writer beat us to writing CRC file at {}",
                     crc_path.location
@@ -1850,10 +1870,10 @@ impl Snapshot {
     /// 3. A checkpoint, advanced over the tail commits via reverse replay.
     /// 4. A full reverse replay of the commit history.
     ///
-    /// Returns [`KernelError::ChecksumWriteUnsupported`] when a root is reached but cannot yield a
-    /// writable CRC (missing protocol or metadata, or a non-incremental tail that dooms file
-    /// stats), or when an adaptiveMetadata log with no checkpoint starts above version 0, so its
-    /// file stats live in a content tree.
+    /// Returns [`crate::KernelErrorCondition::ChecksumWriteUnsupported`] when a root is reached but
+    /// cannot yield a writable CRC (missing protocol or metadata, or a non-incremental tail
+    /// that dooms file stats), or when an adaptiveMetadata log with no checkpoint starts above
+    /// version 0, so its file stats live in a content tree.
     ///
     /// The `root` span field records the selected root. `write_span` records its resolution mode.
     #[instrument(parent = &self.span, name = "snap.resolve_crc_for_write", skip_all, err, fields(root))]
@@ -2102,7 +2122,12 @@ impl Snapshot {
 
         let info = match write_result {
             Ok(info) => info,
-            Err(KernelError::FileAlreadyExists(_)) => {
+            Err(error)
+                if matches!(
+                    error.condition(),
+                    KernelErrorCondition::FileAlreadyExists(_)
+                ) =>
+            {
                 // NOTE: Per write_parquet_file's documentation, it should silently overwrite
                 // existing files, so we log a warning but still return the correct result.
                 warn!(
@@ -2320,7 +2345,7 @@ mod tests {
         string_array_to_engine_data,
     };
     use crate::utils::FoldWithOption as _;
-    use crate::{FilteredEngineData, KernelError, Result};
+    use crate::{FilteredEngineData, KernelError, KernelErrorCondition, Result};
 
     /// Records publication requests and optionally fails once. Tests supply destination files.
     #[derive(Default)]
@@ -2650,8 +2675,11 @@ mod tests {
 
         // THEN: report the missing file and leave the original segment unchanged.
         assert!(matches!(
-            result,
-            Err(Error::Kernel(KernelError::FileNotFound(_)))
+            &(result),
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::FileNotFound(_)
+            )
         ));
         assert_eq!(*committer.calls.borrow(), vec![vec![2]; calls_per_attempt]);
         assert_eq!(source.log_segment(), &original_segment);
@@ -3136,10 +3164,10 @@ mod tests {
         let err = snapshot
             .get_domain_metadata("delta.domain3", &engine, None)
             .unwrap_err();
-        assert!(
-            matches!(err.condition(), crate::KernelErrorCondition::Generic(msg) if
-                msg == "User DomainMetadata are not allowed to use system-controlled 'delta.*' domain")
-        );
+        assert!(matches!(
+            err.condition(),
+            KernelErrorCondition::Generic(msg) if msg == "User DomainMetadata are not allowed to use system-controlled 'delta.*' domain"
+        ));
 
         assert_eq!(
             snapshot.get_domain_metadata_internal("delta.domain3", &engine, None)?,
@@ -3445,7 +3473,13 @@ mod tests {
         )?;
 
         let result = snapshot_no_commit.get_in_commit_timestamp(&engine);
-        assert!(matches!(result, Err(KernelError::MissingVersion(0))));
+        assert!(matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::MissingVersion(0)
+            )
+        ));
 
         Ok(())
     }
@@ -3616,7 +3650,13 @@ mod tests {
         )?;
 
         let result = snapshot_no_commit.get_timestamp(&engine);
-        assert!(matches!(result, Err(KernelError::MissingVersion(0))));
+        assert!(matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::MissingVersion(0)
+            )
+        ));
 
         Ok(())
     }
@@ -3654,7 +3694,13 @@ mod tests {
 
         let result = snapshot.get_timestamp(&engine);
         assert!(
-            matches!(&result, Err(KernelError::FileNotFound(_))),
+            matches!(
+                &result,
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::FileNotFound(_)
+                )
+            ),
             "expected FileNotFound, got {result:?}"
         );
 

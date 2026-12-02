@@ -25,12 +25,11 @@ pub struct KernelErrorInfo {
     pub code: FFIKernelError,
     /// Rendered diagnostic message, without a trailing NUL.
     ///
-    /// For [`KernelError::Backtraced`], this includes the wrapper's backtrace.
+    /// Includes the error's captured backtrace, if present.
     pub message: KernelStringSlice,
     /// Rendered source messages, ordered from the immediate cause to the root cause.
     ///
-    /// Each entry uses the source's `Display` output. A [`KernelError::Backtraced`] source
-    /// includes its own backtrace and is followed by its inner error, so messages can repeat.
+    /// Each entry uses the source's `Display` output, including its captured backtrace, if any.
     pub sources: FfiSlice<KernelStringSlice>,
 }
 
@@ -182,12 +181,14 @@ fn source_messages(error: &dyn StdError) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::backtrace::{Backtrace, BacktraceStatus};
+    use std::backtrace::BacktraceStatus;
     use std::ffi::c_void;
     use std::process::Command;
     use std::sync::Arc;
 
-    use delta_kernel::{DeltaError, DeltaErrorCondition, Engine, Error, KernelError};
+    use delta_kernel::{
+        DeltaError, DeltaErrorCondition, Engine, Error, KernelError, KernelErrorCondition,
+    };
     use rstest::rstest;
 
     use super::{DeltaErrorInfo, ErrorAllocators, KernelErrorInfo};
@@ -368,11 +369,13 @@ mod tests {
             allocate_delta_error: delta,
         };
         let error = match delta_source {
-            None => Error::Kernel(KernelError::MissingVersion(7)),
+            None => Error::Kernel(KernelError::from(KernelErrorCondition::MissingVersion(7))),
             Some(with_source) => DeltaError::for_test(
                 DeltaErrorCondition::DeltaVersionsNotContiguous,
                 &["10,12\0東京", "10", "12", "12"],
-                with_source.then(|| Box::new(KernelError::MissingVersion(11)) as _),
+                with_source.then(|| {
+                    Box::new(KernelError::from(KernelErrorCondition::MissingVersion(11))) as _
+                }),
             )
             .unwrap()
             .into(),
@@ -437,7 +440,7 @@ mod tests {
         assert_eq!(output.fields, expected);
         assert_eq!(output.backtrace, expected_backtrace);
         let expected_sources = if delta_source == Some(true) {
-            vec![KernelError::MissingVersion(11).to_string()]
+            vec![KernelError::from(KernelErrorCondition::MissingVersion(11)).to_string()]
         } else {
             Vec::new()
         };
@@ -450,7 +453,11 @@ mod tests {
     fn allocation_copies_backtrace_and_source_chain(
         #[case] delta_error: bool,
         #[values(false, true)] backtraced_source: bool,
-        #[values(KernelError::MissingVersion(7), KernelError::EmptyLog)] root_cause: KernelError,
+        #[values(
+            KernelError::from(delta_kernel::KernelErrorCondition::MissingVersion(7)),
+            KernelError::from(delta_kernel::KernelErrorCondition::EmptyLog)
+        )]
+        root_cause: KernelError,
     ) {
         let mut output = Capture::default();
         let allocators = ErrorAllocators {
@@ -459,16 +466,13 @@ mod tests {
             allocate_delta_error: delta,
         };
         let root_message = root_cause.to_string();
-        let source = KernelError::GenericError {
+        let source = KernelError::from(KernelErrorCondition::GenericError {
             source: Box::new(root_cause),
-        };
+        });
         let mut expected_sources = vec![source.to_string(), root_message];
         let source = if backtraced_source {
-            let source = KernelError::Backtraced {
-                source: Box::new(source),
-                backtrace: Box::new(Backtrace::capture()),
-            };
-            expected_sources.insert(0, source.to_string());
+            let source = (source).with_backtrace();
+            expected_sources[0] = source.to_string();
             source
         } else {
             source
@@ -481,9 +485,9 @@ mod tests {
         let error = if delta_error {
             DeltaError::path_does_not_exist("memory:///table/", Some(Box::new(source))).into()
         } else {
-            KernelError::GenericError {
+            KernelError::from(KernelErrorCondition::GenericError {
                 source: Box::new(source),
-            }
+            })
             .into()
         };
         let expected_backtrace = if let Error::Delta(error) = &error {

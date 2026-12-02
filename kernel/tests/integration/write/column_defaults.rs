@@ -23,7 +23,7 @@ use delta_kernel::table_features::{
 use delta_kernel::transaction::UpdateTableOperation;
 use delta_kernel::transaction::create_table::create_table as kernel_create_table;
 use delta_kernel::transaction::data_layout::DataLayout;
-use delta_kernel::{Engine, KernelError, KernelResult, Snapshot};
+use delta_kernel::{Engine, KernelError, KernelErrorCondition, KernelResult, Snapshot};
 use rstest::rstest;
 use test_utils::delta_kernel_default_engine::DefaultEngine;
 use test_utils::delta_kernel_default_engine::executor::tokio::TokioBackgroundExecutor;
@@ -319,7 +319,7 @@ async fn write_state_acknowledgement_depends_on_column_defaults(
             .expect_err("inspecting defaults must not implicitly acknowledge them");
         assert!(matches!(
             &error.condition(),
-            delta_kernel::KernelErrorCondition::InvalidTransactionState(_)
+            KernelErrorCondition::InvalidTransactionState(_)
         ));
         assert!(error.to_string().contains("ack_column_defaults"));
 

@@ -226,9 +226,9 @@ mod tests {
     use serde::Deserialize;
 
     use super::{Budget, parse};
-    use crate::Error;
     use crate::actions::SCHEMA_RECURSION_LIMIT;
     use crate::schema::{ArrayType, DataType, MapType, StructField, StructType};
+    use crate::{Error, KernelErrorCondition};
 
     #[derive(Debug, Deserialize, PartialEq)]
     struct NestedArrays(Vec<Vec<u8>>);
@@ -378,10 +378,7 @@ mod tests {
             let Error::Kernel(error) = result.unwrap_err() else {
                 panic!("expected Kernel error");
             };
-            assert!(matches!(
-                error.condition(),
-                crate::KernelErrorCondition::Schema(_)
-            ));
+            assert!(matches!(error.condition(), KernelErrorCondition::Schema(_)));
             assert_eq!(
                 error.condition().to_string(),
                 format!(
@@ -412,7 +409,7 @@ mod tests {
         };
         assert!(matches!(
             error.condition(),
-            crate::KernelErrorCondition::MalformedJson(_)
+            KernelErrorCondition::MalformedJson(_)
         ));
     }
 }

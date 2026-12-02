@@ -30,7 +30,8 @@ use crate::unit_test_utils::{
     assert_result_error_with_message,
 };
 use crate::{
-    DeltaErrorCondition, Engine, Error, KernelError, Predicate, Result, ResultIterator, Version,
+    DeltaErrorCondition, Engine, Error, KernelError, KernelErrorCondition, Predicate, Result,
+    ResultIterator, Version,
 };
 
 fn table_changes_action_iter<I>(
@@ -185,8 +186,13 @@ fn assert_midstream_failure(engine: Arc<dyn Engine>, mock_table: &LocalMockTable
     let res_v0_v1 = execute_table_changes(engine.clone(), mock_table, 0, Some(1));
     assert!(
         matches!(
-            res_v0_v1,
-            Err(Error::Kernel(KernelError::ChangeDataFeedUnsupported(_)))
+            &(res_v0_v1),
+            Err(Error::Kernel(
+                        kernel_error
+                    )) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::ChangeDataFeedUnsupported(_)
+            )
         ),
         "Reading versions 0-1 should fail"
     );
@@ -195,8 +201,13 @@ fn assert_midstream_failure(engine: Arc<dyn Engine>, mock_table: &LocalMockTable
     let res_v1 = execute_table_changes(engine, mock_table, 1, Some(1));
     assert!(
         matches!(
-            res_v1,
-            Err(Error::Kernel(KernelError::ChangeDataFeedUnsupported(_)))
+            &(res_v1),
+            Err(Error::Kernel(
+                        kernel_error
+                    )) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::ChangeDataFeedUnsupported(_)
+            )
         ),
         "Reading version 1 alone should fail"
     );
@@ -294,8 +305,13 @@ async fn cdf_not_enabled() {
             .try_collect();
 
     assert!(matches!(
-        res,
-        Err(Error::Kernel(KernelError::ChangeDataFeedUnsupported(_)))
+        &(res),
+        Err(Error::Kernel(
+                kernel_error
+            )) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::ChangeDataFeedUnsupported(_)
+        )
     ));
 }
 
@@ -332,8 +348,13 @@ async fn unsupported_reader_feature() {
             .try_collect();
 
     assert!(matches!(
-        res,
-        Err(Error::Kernel(KernelError::ChangeDataFeedUnsupported(_)))
+        &(res),
+        Err(Error::Kernel(
+                kernel_error
+            )) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::ChangeDataFeedUnsupported(_)
+        )
     ));
 }
 
@@ -482,8 +503,11 @@ async fn row_tracking_unavailable_midstream_fails(#[case] properties: &[(&str, &
     let context = std::error::Error::source(&error).unwrap();
     assert_eq!(context.to_string(), "commit v=1");
     assert!(matches!(
-        context.source().unwrap().downcast_ref::<KernelError>(),
-        Some(KernelError::RowTrackingChangeFeedUnsupported(1))
+        &(context.source().unwrap().downcast_ref::<KernelError>()),
+        Some(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::RowTrackingChangeFeedUnsupported(1)
+        )
     ));
 }
 
@@ -640,7 +664,13 @@ async fn row_tracking_protocol_failure_preserves_the_underlying_error() {
 
     let result = execute_row_tracking(engine, &mock_table, get_schema()).map(|_| ());
     assert!(
-        matches!(&result, Err(Error::Kernel(KernelError::Unsupported(_)))),
+        matches!(
+            &result,
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Unsupported(_)
+            )
+        ),
         "expected the protocol support error, got {result:?}"
     );
 }
@@ -707,8 +737,11 @@ async fn incompatible_schemas_fail() {
         let context = std::error::Error::source(&error).unwrap();
         assert_eq!(context.to_string(), "commit v=0");
         assert!(matches!(
-            context.source().unwrap().downcast_ref::<KernelError>(),
-            Some(KernelError::ChangeDataFeedIncompatibleSchema(_, _))
+            &(context.source().unwrap().downcast_ref::<KernelError>()),
+            Some(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::ChangeDataFeedIncompatibleSchema(_, _)
+            )
         ));
     }
 

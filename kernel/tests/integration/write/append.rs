@@ -412,16 +412,13 @@ async fn test_append_invalid_schema() -> delta_kernel::Result<()> {
         });
 
         let mut add_files_metadata = futures::future::join_all(tasks).await.into_iter().flatten();
-        assert!(add_files_metadata.all(|res| match res {
-            Err(KernelError::Arrow(ArrowError::InvalidArgumentError(_))) => true,
-            Err(KernelError::Backtraced { source, .. })
-                if matches!(
-                    (&*source).condition(),
-                    KernelErrorCondition::Arrow(ArrowError::InvalidArgumentError(_))
-                ) =>
-                true,
-            _ => false,
-        }));
+        assert!(add_files_metadata.all(|result| matches!(
+            result,
+            Err(error) if matches!(
+                error.condition(),
+                KernelErrorCondition::Arrow(ArrowError::InvalidArgumentError(_))
+            )
+        )));
     }
     Ok(())
 }

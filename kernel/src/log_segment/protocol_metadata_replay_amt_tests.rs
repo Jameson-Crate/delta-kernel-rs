@@ -49,7 +49,7 @@ use crate::unit_test_utils::plans::IOOnlyPlanExecutor;
 use crate::unit_test_utils::{
     adaptive_metadata_table_configuration, parse_json_batch, test_schema_flat_with_column_mapping,
 };
-use crate::{Engine, Error, FileMeta, KernelError, KernelResult, Snapshot};
+use crate::{Engine, Error, FileMeta, KernelErrorCondition, KernelResult, Snapshot};
 
 fn one_column_schema() -> SchemaRef {
     test_schema_flat_with_column_mapping()
@@ -780,7 +780,13 @@ async fn assert_replay_errors<E: Engine>(
     make_engine: impl FnOnce(Arc<InMemory>) -> E,
 ) {
     let result = replay(&ReplayLog::new(commits.to_vec()), crc, make_engine).await;
-    assert!(matches!(&result, Err(KernelError::InvalidLogSegment(_))));
+    assert!(matches!(
+        &result,
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidLogSegment(_)
+        )
+    ));
     assert_result_error_with_message(result, expected_error);
 }
 
@@ -1755,7 +1761,13 @@ async fn snapshot_on_checkpoint_reads_last_manifest_commit_from_commit_file(
     if delete_commit_file {
         // TODO(#3683): when the checkpoint is a standalone checkpoint, read lastManifestCommit
         // from it instead of failing on the missing commit file.
-        assert!(matches!(result, Err(KernelError::MissingVersion(0))));
+        assert!(matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::MissingVersion(0)
+            )
+        ));
     } else {
         assert_eq!(result.unwrap(), Some(pointer(0, 0)));
     }
@@ -1827,8 +1839,10 @@ async fn write_checksum_on_log_starting_above_zero(
     let result = snapshot.write_checksum(&engine);
     let unsupported = matches!(
         &result,
-        Err(Error::Kernel(error))
-            if matches!(error.condition(), crate::KernelErrorCondition::ChecksumWriteUnsupported(_))
+        Err(Error::Kernel(error)) if matches!(
+            error.condition(),
+            KernelErrorCondition::ChecksumWriteUnsupported(_)
+        )
     );
     assert_eq!(unsupported, expect_unsupported, "{result:?}");
     assert_result_error_with_message(result, expected_error);

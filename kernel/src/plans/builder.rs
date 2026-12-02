@@ -284,8 +284,9 @@ impl PlanBuilder {
     /// all rows from each input precede all rows from the next input; row order within an input
     /// is unspecified. See [`WriteJson`].
     ///
-    /// Returns a relation with one row of [`FILE_META_SCHEMA`]. Returns [`KernelError::Schema`]
-    /// if input schemas differ, or [`KernelError::Generic`] if no inputs remain after dropping
+    /// Returns a relation with one row of [`FILE_META_SCHEMA`]. Returns
+    /// [`crate::KernelErrorCondition::Schema`] if input schemas differ, or
+    /// [`crate::KernelErrorCondition::Generic`] if no inputs remain after dropping
     /// absent relations.
     pub fn write_json(
         inputs: impl IntoIterator<Item = PlanBuilder>,
@@ -855,7 +856,6 @@ mod tests {
     use test_utils::assert_result_error_with_message;
 
     use super::*;
-    use crate::FileMeta;
     use crate::actions::deletion_vector::DeletionVectorDescriptor;
     use crate::expressions::{Expression, Predicate, col, column_name, expr, lit};
     use crate::plans::ir::nodes::{Agg, FileType, StatsAgg};
@@ -863,6 +863,7 @@ mod tests {
         ArrayType, DataType, MapType, MetadataColumnSpec, StructField, StructType, schema,
         schema_ref,
     };
+    use crate::{FileMeta, KernelErrorCondition};
 
     /// A single-file scan (present), no file-constant columns -- the trivial scan fixture.
     fn scan(schema: SchemaRef) -> PlanBuilder {
@@ -1149,8 +1150,13 @@ mod tests {
                 PlanBuilder::write_parquet(inputs, WriteParquet::new(id_schema(), path))
             }
         };
-        assert!(matches!(result, Err(KernelError::Generic(message))
-            if message.contains("at least one input")));
+        assert!(matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(message) if message.contains("at least one input")
+            )
+        ));
         Ok(())
     }
 
@@ -1175,7 +1181,13 @@ mod tests {
                 PlanBuilder::write_parquet(inputs, WriteParquet::new(id_schema(), path))
             }
         };
-        assert!(matches!(result, Err(KernelError::Schema(_))));
+        assert!(matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Schema(_)
+            )
+        ));
         Ok(())
     }
 
@@ -1225,7 +1237,13 @@ mod tests {
                 Url::parse("memory:///output.parquet")?,
             ),
         );
-        assert!(matches!(result, Err(KernelError::Schema(_))));
+        assert!(matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Schema(_)
+            )
+        ));
         Ok(())
     }
 

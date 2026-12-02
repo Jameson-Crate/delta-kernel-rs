@@ -16,7 +16,9 @@ use crate::engine_data::{FilteredRowVisitor, GetData, RowIndexIterator, TypedGet
 use crate::scan::get_transform_for_row;
 use crate::schema::{ColumnName, ColumnNamesAndTypes, DataType, Schema, SchemaRef};
 use crate::utils::require;
-use crate::{Engine, EngineData, ExpressionRef, KernelError, KernelResult, Result};
+use crate::{
+    Engine, EngineData, ExpressionRef, KernelError, KernelErrorCondition, KernelResult, Result,
+};
 
 /// Deletion-vector metadata used by an engine to materialize a selection vector.
 ///
@@ -43,7 +45,8 @@ impl DvInfo {
     /// Returns the number of rows the deletion vector removes, or `None` if there is no deletion
     /// vector. This reads the descriptor metadata without loading the deletion vector.
     ///
-    /// Returns [`KernelError::DeletionVector`] if the stored cardinality is negative.
+    /// Returns [`crate::KernelErrorCondition::DeletionVector`] if the stored cardinality is
+    /// negative.
     pub fn cardinality(&self) -> KernelResult<Option<u64>> {
         self.deletion_vector
             .as_ref()
@@ -197,10 +200,10 @@ impl<T> FilteredRowVisitor for ScanFileVisitor<'_, T> {
     ) -> KernelResult<()> {
         require!(
             getters.len() == 14,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of ScanFileVisitor getters: {}",
                 getters.len()
-            ))
+            )))
         );
         for row_index in rows {
             // Since path column is required, use it to detect presence of an Add action
@@ -244,6 +247,7 @@ impl<T> FilteredRowVisitor for ScanFileVisitor<'_, T> {
 mod tests {
     use rstest::rstest;
 
+    use crate::KernelErrorCondition;
     use crate::actions::deletion_vector::{DeletionVectorDescriptor, DeletionVectorStorageType};
     use crate::scan::COMMIT_READ_SCHEMA;
     use crate::scan::state::{DvInfo, ScanFile};
@@ -263,10 +267,7 @@ mod tests {
 
         let error = dv_info.cardinality().unwrap_err();
         assert!(
-            matches!(
-                &error.condition(),
-                crate::KernelErrorCondition::DeletionVector(_)
-            ),
+            matches!(&error.condition(), KernelErrorCondition::DeletionVector(_)),
             "{error}"
         );
         assert_eq!(

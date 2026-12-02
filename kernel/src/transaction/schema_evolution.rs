@@ -308,6 +308,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::KernelErrorCondition;
     use crate::expressions::{ColumnName, column_name};
     use crate::schema::{
         ArrayType, ColumnMetadataKey, DataType, MapType, MetadataColumnSpec, MetadataValue,
@@ -883,7 +884,7 @@ mod tests {
         .unwrap_err();
         assert!(matches!(
             err.condition(),
-            crate::KernelErrorCondition::InvalidProtocol(_)
+            KernelErrorCondition::InvalidProtocol(_)
         ));
         assert!(err.to_string().contains("maxColumnId"));
     }

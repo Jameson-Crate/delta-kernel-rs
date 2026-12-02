@@ -40,7 +40,7 @@ use crate::log_replay::deduplicator::{Deduplicator as _, FileActionInfo};
 use crate::log_replay::{ActionsBatch, FileActionDeduplicator, FileActionKey, HasSelectionVector};
 use crate::schema::{ColumnName, ColumnNamesAndTypes, DataType, column_name};
 use crate::utils::require;
-use crate::{KernelError, KernelResult, KernelResultIterator};
+use crate::{KernelError, KernelErrorCondition, KernelResult, KernelResultIterator};
 
 /// Filters log segment actions for action reconciliation.
 pub(crate) struct ActionReconciliationProcessor {
@@ -693,10 +693,10 @@ impl RowVisitor for ActionReconciliationVisitor<'_> {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == 16,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "Wrong number of visitor getters for ActionReconciliationVisitor: {}",
                 getters.len()
-            ))
+            )))
         );
 
         for i in 0..row_count {
@@ -1311,6 +1311,7 @@ mod tests {
         use derive_more::Constructor;
 
         use super::*;
+        use crate::KernelErrorCondition;
 
         /// Mock GetData implementation that can simulate type errors for testing error paths
         #[derive(Constructor)]
@@ -1328,10 +1329,12 @@ mod tests {
         impl<'a> GetData<'a> for MockErrorGetData {
             fn get_str(&'a self, _: usize, field_name: &str) -> KernelResult<Option<&'a str>> {
                 if field_name == self.error_on_field && self.error_type == "str" {
-                    Err(KernelError::UnexpectedColumnType(format!(
-                        "{field_name} is not of type str"
-                    ))
-                    .with_backtrace())
+                    Err(
+                        KernelError::from(KernelErrorCondition::UnexpectedColumnType(format!(
+                            "{field_name} is not of type str"
+                        )))
+                        .with_backtrace(),
+                    )
                 } else {
                     Ok(None)
                 }
@@ -1339,10 +1342,12 @@ mod tests {
 
             fn get_int(&'a self, _: usize, field_name: &str) -> KernelResult<Option<i32>> {
                 if field_name == self.error_on_field && self.error_type == "int" {
-                    Err(KernelError::UnexpectedColumnType(format!(
-                        "{field_name} is not of type i32"
-                    ))
-                    .with_backtrace())
+                    Err(
+                        KernelError::from(KernelErrorCondition::UnexpectedColumnType(format!(
+                            "{field_name} is not of type i32"
+                        )))
+                        .with_backtrace(),
+                    )
                 } else {
                     Ok(None)
                 }
@@ -1367,10 +1372,12 @@ mod tests {
 
             fn get_long(&'a self, _: usize, field_name: &str) -> KernelResult<Option<i64>> {
                 if field_name.contains(self.error_field) {
-                    Err(KernelError::UnexpectedColumnType(format!(
-                        "{field_name} is not of type i64"
-                    ))
-                    .with_backtrace())
+                    Err(
+                        KernelError::from(KernelErrorCondition::UnexpectedColumnType(format!(
+                            "{field_name} is not of type i64"
+                        )))
+                        .with_backtrace(),
+                    )
                 } else {
                     Ok(None)
                 }

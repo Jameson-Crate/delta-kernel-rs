@@ -314,8 +314,8 @@ impl PlanResult {
         }
     }
 
-    /// Build a [`KernelError::PlanResultTypeMismatch`] reporting `self`'s variant as the actual
-    /// one.
+    /// Build a [`crate::KernelErrorCondition::PlanResultTypeMismatch`] reporting `self`'s variant
+    /// as the actual one.
     fn type_mismatch(&self, expected: &'static str) -> KernelError {
         KernelError::plan_result_type_mismatch(expected, self.variant_name())
     }
@@ -381,9 +381,9 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::Engine;
     use crate::engine::sync::SyncEngine;
     use crate::plans::ir::nodes::FILE_META_SCHEMA;
+    use crate::{Engine, KernelErrorCondition};
 
     #[rstest]
     #[case::valid("memory:///file", 12, vec![0, 1, 0], true)]
@@ -421,11 +421,14 @@ mod tests {
     #[case::listing(PlanResult::FileMeta(Box::new(std::iter::empty())))]
     fn written_file_metadata_rejects_other_results(#[case] result: PlanResult) {
         assert!(matches!(
-            result.into_data().and_then(file_meta_from_batches),
-            Err(KernelError::PlanResultTypeMismatch {
-                expected: "Data",
-                ..
-            })
+            &(result.into_data().and_then(file_meta_from_batches)),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::PlanResultTypeMismatch {
+                        expected: "Data",
+                        ..
+                    }
+            )
         ));
     }
 }

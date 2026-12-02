@@ -10,7 +10,7 @@ use crate::actions::{DomainMetadata, NUM_RECORDS};
 use crate::engine_data::{GetData, RowVisitor, TypedGetData as _};
 use crate::schema::{ColumnName, ColumnNamesAndTypes, DataType, column_name};
 use crate::utils::require;
-use crate::{KernelError, KernelResult};
+use crate::{KernelError, KernelErrorCondition, KernelResult};
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -131,9 +131,9 @@ impl RowVisitor for RowTrackingVisitor {
 
         for i in 0..row_count {
             let num_records: i64 = getters[0].get_opt(i, NUM_RECORDS)?.ok_or_else(|| {
-                KernelError::InternalError(format!(
+                KernelError::from(KernelErrorCondition::InternalError(format!(
                     "{NUM_RECORDS} must be present in Add actions when row tracking is enabled."
-                ))
+                )))
             })?;
             if self.collect_base_row_ids {
                 self.base_row_ids.push(self.row_id_high_water_mark + 1);

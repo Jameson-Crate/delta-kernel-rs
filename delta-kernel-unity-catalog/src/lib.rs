@@ -95,7 +95,7 @@ mod tests {
     use std::sync::Arc;
 
     use delta_kernel::object_store::memory::InMemory;
-    use delta_kernel::{FileMeta, Snapshot};
+    use delta_kernel::{FileMeta, KernelErrorCondition, Snapshot};
     use delta_kernel_default_engine::DefaultEngineBuilder;
     use rstest::rstest;
     use unity_catalog_delta_client_api::{Commit, InMemoryUpdateTableClient, TableData};
@@ -151,13 +151,18 @@ mod tests {
         );
         assert_eq!(error.parameters()[0].value(), "1,3");
         assert!(matches!(
-            std::error::Error::source(&error)
-                .unwrap()
-                .downcast_ref::<KernelError>(),
-            Some(KernelError::LogTailVersionsNotContiguous {
-                first_version: 1,
-                second_version: 3
-            })
+            &(std::error::Error::source(&error)
+                        .unwrap()
+                        .downcast_ref::<KernelError>()),
+            Some(
+                        kernel_error
+                    ) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::LogTailVersionsNotContiguous {
+                            first_version: 1,
+                            second_version: 3
+                        }
+            )
         ));
     }
 
@@ -185,9 +190,14 @@ mod tests {
         assert_eq!(error.sql_state(), Some("42815"));
         assert_eq!(error.parameters()[0].name(), "version");
         assert_eq!(error.parameters()[0].value(), "-1");
-        assert!(matches!(std::error::Error::source(&error)
-            .and_then(|source| source.downcast_ref::<KernelError>()),
-            Some(KernelError::Generic(message)) if message == "catalog reported a negative table version"));
+        assert!(matches!(
+            &(std::error::Error::source(&error)
+                    .and_then(|source| source.downcast_ref::<KernelError>())),
+            Some(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(message) if message == "catalog reported a negative table version"
+            )
+        ));
     }
 
     #[test]
@@ -256,15 +266,24 @@ mod tests {
 
         let expected_kind = if expected_invalid_log_path_error {
             matches!(
-                err,
-                delta_kernel::Error::Kernel(KernelError::InvalidLogPath(_))
+                &(err),
+                delta_kernel::Error::Kernel(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::InvalidLogPath(_)
+                )
             )
         } else if version < 0 {
             matches!(&err, delta_kernel::Error::Delta(error)
                 if error.name() == "DELTA_VERSION_INVALID" && error.parameters()[0].value() == version.to_string()
                 && std::error::Error::source(error).is_some())
         } else {
-            matches!(err, delta_kernel::Error::Kernel(KernelError::Generic(_)))
+            matches!(
+                &(err),
+                delta_kernel::Error::Kernel(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Generic(_)
+                )
+            )
         };
         assert!(expected_kind, "{err:?}");
     }

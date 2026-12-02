@@ -12,7 +12,9 @@ use crate::parallel::sequential_phase::{AfterSequential, SequentialPhase};
 use crate::scan::ScanMetadata;
 use crate::scan::log_replay::{ScanLogReplayProcessor, SerializableScanState};
 use crate::schema::SchemaRef;
-use crate::{Engine, EngineData, FileMeta, KernelError, KernelResult, Result};
+use crate::{
+    Engine, EngineData, FileMeta, KernelError, KernelErrorCondition, KernelResult, Result,
+};
 
 /// Result of sequential scan metadata processing.
 ///
@@ -237,8 +239,8 @@ impl ParallelState {
     /// - `bytes`: The serialized bytes from a previous `into_bytes()` call
     #[allow(unused)]
     pub fn from_bytes(engine: &dyn Engine, bytes: &[u8]) -> KernelResult<Self> {
-        let state: SerializableScanState =
-            serde_json::from_slice(bytes).map_err(KernelError::MalformedJson)?;
+        let state: SerializableScanState = serde_json::from_slice(bytes)
+            .map_err(|error| KernelError::from(KernelErrorCondition::MalformedJson(error)))?;
         Self::from_serializable_state(engine, state)
     }
 }

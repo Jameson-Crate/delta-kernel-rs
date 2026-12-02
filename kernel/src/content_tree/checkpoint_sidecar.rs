@@ -50,7 +50,7 @@ mod tests {
     use url::Url;
 
     use super::*;
-    use crate::KernelError;
+    use crate::KernelErrorCondition;
     use crate::actions::{
         DOMAIN_METADATA_NAME, DomainMetadata, LOG_DOMAIN_METADATA_SCHEMA, LOG_TXN_SCHEMA,
         SET_TRANSACTION_NAME, SetTransaction,
@@ -182,7 +182,13 @@ mod tests {
             LOG_TXN_SCHEMA.clone(),
             LOG_TXN_SCHEMA.clone(),
         );
-        assert!(matches!(result, Err(KernelError::Cancelled)));
+        assert!(matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
+        ));
     }
 
     #[test]

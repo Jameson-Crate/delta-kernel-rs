@@ -446,18 +446,23 @@ fn invalid_range_end_before_start() {
         .unwrap()
         .downcast_ref::<KernelError>()
         .unwrap();
-    assert!(
-        matches!(source.condition(), KernelErrorCondition::Generic(message)
-        if message == "Failed to build LogSegment: start_version cannot be greater than end_version")
-    );
+    assert!(matches!(
+        source.condition(),
+        KernelErrorCondition::Generic(message) if message == "Failed to build LogSegment: start_version cannot be greater than end_version"
+    ));
 }
 
 #[test]
 fn invalid_range_start_after_last_version_of_table() {
     let res = read_cdf_for_table("cdf-table-simple", 3, 4, None);
     assert!(matches!(
-        res,
-        Err(delta_kernel::Error::Kernel(KernelError::EmptyLog))
+        &(res),
+        Err(delta_kernel::Error::Kernel(
+            kernel_error
+        )) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::EmptyLog
+        )
     ));
 }
 

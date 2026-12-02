@@ -19,7 +19,7 @@ use delta_kernel::object_store::path::Path;
 use delta_kernel::schema::{DataType, SchemaRef, StructField, schema_ref};
 use delta_kernel::transaction::UpdateTableOperation;
 use delta_kernel::transaction::create_table::create_table as kernel_create_table;
-use delta_kernel::{KernelError, Snapshot};
+use delta_kernel::{KernelError, KernelErrorCondition, Snapshot};
 use itertools::Itertools;
 use rstest::rstest;
 use serde_json::Deserializer;
@@ -294,15 +294,15 @@ async fn test_append_variant(
 
     let fields = match variant_arrow {
         ArrowDataType::Struct(fields) => Ok(fields),
-        _ => Err(KernelError::Generic(
+        _ => Err(KernelError::from(KernelErrorCondition::Generic(
             "Variant arrow data type is not struct.".to_string(),
-        )),
+        ))),
     }?;
     let fields_flipped = match variant_arrow_flipped {
         ArrowDataType::Struct(fields) => Ok(fields),
-        _ => Err(KernelError::Generic(
+        _ => Err(KernelError::from(KernelErrorCondition::Generic(
             "Variant arrow data type is not struct.".to_string(),
-        )),
+        ))),
     }?;
 
     let null_bitmap = NullBuffer::from_iter([true, false, true]);
@@ -481,9 +481,9 @@ async fn test_shredded_variant_read_rejection() -> Result<(), Box<dyn std::error
 
     let fields = match variant_arrow {
         ArrowDataType::Struct(fields) => Ok(fields),
-        _ => Err(KernelError::Generic(
+        _ => Err(KernelError::from(KernelErrorCondition::Generic(
             "Variant arrow data type is not struct.".to_string(),
-        )),
+        ))),
     }?;
 
     let variant_v_array = StructArray::try_new(

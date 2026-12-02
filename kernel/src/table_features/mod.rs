@@ -37,7 +37,7 @@ use crate::schema::derive_macro_utils::ToDataType;
 use crate::schema::{DataType, Schema, schema_has_invariants};
 use crate::table_properties::TableProperties;
 use crate::utils::require;
-use crate::{DeltaError, KernelError, KernelResult, Result};
+use crate::{DeltaError, KernelError, KernelErrorCondition, KernelResult, Result};
 
 mod column_mapping;
 #[cfg(feature = "geo-type-in-dev")]
@@ -1115,14 +1115,15 @@ pub(crate) fn ensure_domain_metadata_dependency(
 
 /// Enforce that `protocol.min_reader_version()` lies within
 /// [`MIN_VALID_RW_VERSION`]..=[`MAX_VALID_READER_VERSION`]. Below the minimum yields
-/// [`KernelError::InvalidProtocol`]; above the maximum yields [`KernelError::Unsupported`].
+/// [`crate::KernelErrorCondition::InvalidProtocol`]; above the maximum yields
+/// [`crate::KernelErrorCondition::Unsupported`].
 pub(crate) fn check_reader_version_range(protocol: &Protocol) -> KernelResult<()> {
     require!(
         protocol.min_reader_version() >= MIN_VALID_RW_VERSION,
-        KernelError::InvalidProtocol(format!(
+        KernelError::from(KernelErrorCondition::InvalidProtocol(format!(
             "min_reader_version must be >= {MIN_VALID_RW_VERSION}, got {}",
             protocol.min_reader_version()
-        ))
+        )))
     );
     if protocol.min_reader_version() > MAX_VALID_READER_VERSION {
         return Err(KernelError::unsupported(format!(
@@ -1176,6 +1177,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::KernelErrorCondition;
 
     #[test]
     fn test_unknown_features() {
@@ -1287,11 +1289,23 @@ mod tests {
         match expected {
             ExpectRead::Ok => result.expect("protocol must be readable"),
             ExpectRead::InvalidProtocol => assert!(
-                matches!(result, Err(KernelError::InvalidProtocol(_))),
+                matches!(
+                    &(result),
+                    Err(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::InvalidProtocol(_)
+                    )
+                ),
                 "expected InvalidProtocol, got: {result:?}"
             ),
             ExpectRead::Unsupported => assert!(
-                matches!(result, Err(KernelError::Unsupported(_))),
+                matches!(
+                    &(result),
+                    Err(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::Unsupported(_)
+                    )
+                ),
                 "expected Unsupported, got: {result:?}"
             ),
         }

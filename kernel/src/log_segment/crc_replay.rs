@@ -40,7 +40,9 @@ use crate::schema::{
 };
 use crate::snapshot::IncrementalReplay;
 use crate::utils::require;
-use crate::{Engine, FileMeta, KernelError, KernelResult, RowVisitor, Version};
+use crate::{
+    Engine, FileMeta, KernelError, KernelErrorCondition, KernelResult, RowVisitor, Version,
+};
 
 static REPLAY_SCHEMA: LazyLock<SchemaRef> = lazy_schema_ref! {
     // size is the only Add leaf the visitor reads, and it is required, so its presence marks
@@ -224,7 +226,10 @@ impl LogSegment {
         };
         // A log with no checkpoint must start at version 0; a higher first version means a table
         // truncated without a checkpoint.
-        require!(first.version == 0, KernelError::MissingVersion(0));
+        require!(
+            first.version == 0,
+            KernelError::from(KernelErrorCondition::MissingVersion(0))
+        );
         let delta = self.replay_commits_into_crc_delta(
             engine,
             self.listed.ascending_commit_files.iter(),
@@ -238,8 +243,8 @@ impl LogSegment {
     /// the downstream base CRC, or `None` to skip histogram tracking on the delta.
     ///
     /// Errors if `base_version >= self.end_version`. Returns
-    /// [`KernelError::OriginalCommitsUnavailable`] if original commits are not retained
-    /// throughout the range.
+    /// [`crate::KernelErrorCondition::OriginalCommitsUnavailable`] if original commits are not
+    /// retained throughout the range.
     pub(crate) fn build_crc_delta_from_base(
         &self,
         engine: &dyn Engine,
@@ -804,6 +809,7 @@ mod tests {
     use test_utils::{LoggingTest, add_commit, assert_result_error_with_message};
 
     use super::*;
+    use crate::KernelErrorCondition;
     use crate::crc::{DomainMetadataState, FileStats, FileStatsState, SetTransactionState};
     use crate::engine::sync::SyncEngine;
     use crate::object_store::memory::InMemory;
@@ -1468,8 +1474,11 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            segment.build_crc_from_version_zero(&engine),
-            Err(KernelError::MissingVersion(0))
+            &(segment.build_crc_from_version_zero(&engine)),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::MissingVersion(0)
+            )
         ));
     }
 }

@@ -112,6 +112,7 @@ where
 mod tests {
     use std::collections::HashMap;
 
+    use delta_kernel::KernelErrorCondition;
     use delta_kernel::object_store::path::Path;
     use delta_kernel::object_store::{self, ObjectStore};
     #[cfg(all(feature = "arrow-59", not(feature = "arrow-60")))]
@@ -165,12 +166,15 @@ mod tests {
         // Currently constructing an [HdfsObjectStore] won't work if there isn't an actual HDFS
         // to connect to, so the only way to really verify that we got the object store we
         // expected is to inspect the `store` on the error v_v
-        match store_from_url_opts(&url, options) {
-            Err(delta_kernel::KernelError::ObjectStore(object_store::Error::Generic {
+        match store_from_url_opts(&url, options)
+            .as_ref()
+            .map_err(delta_kernel::KernelError::condition)
+        {
+            Err(KernelErrorCondition::ObjectStore(object_store::Error::Generic {
                 store,
                 source: _,
             })) => {
-                assert_eq!(store, "HdfsObjectStore");
+                assert_eq!(*store, "HdfsObjectStore");
             }
             Err(unexpected) => panic!("Unexpected error happened: {unexpected:?}"),
             Ok(_) => {

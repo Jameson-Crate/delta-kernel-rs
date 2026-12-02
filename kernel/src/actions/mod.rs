@@ -33,7 +33,8 @@ use crate::table_features::{
 use crate::table_properties::TableProperties;
 use crate::utils::{require, to_file_size};
 use crate::{
-    DeltaError, EngineData, Error, FileMeta, KernelError, KernelResult, Result, RowVisitor as _,
+    DeltaError, EngineData, Error, FileMeta, KernelError, KernelErrorCondition, KernelResult,
+    Result, RowVisitor as _,
 };
 #[cfg(feature = "adaptive-metadata-in-dev")]
 use crate::{Engine, Version, create_row};
@@ -414,10 +415,10 @@ impl Metadata {
         // Note: We don't have to look for nested metadata columns because that is already validated
         // when creating a StructType.
         if let Some(metadata_field) = schema.fields().find(|field| field.is_metadata_column()) {
-            return Err(KernelError::Schema(format!(
+            return Err(KernelError::from(KernelErrorCondition::Schema(format!(
                 "Table schema must not contain metadata columns. Found metadata column: '{}'",
                 metadata_field.name
-            )));
+            ))));
         }
 
         Ok(Self {
@@ -501,8 +502,8 @@ impl Metadata {
     ///
     /// Returns a Delta error for duplicate logical fields or unsupported type tokens in
     /// persisted metadata, retaining the legacy Kernel error as its cause. Excessive decoding depth
-    /// returns [`KernelError::Schema`]; malformed JSON and invalid type arguments return
-    /// [`KernelError::MalformedJson`].
+    /// returns [`crate::KernelErrorCondition::Schema`]; malformed JSON and invalid type arguments
+    /// return [`crate::KernelErrorCondition::MalformedJson`].
     #[internal_api]
     pub(crate) fn parse_schema(&self) -> Result<StructType> {
         schema_deserializer::parse(&self.schema_string, SCHEMA_RECURSION_LIMIT)
@@ -684,15 +685,15 @@ impl Protocol {
     ) -> KernelResult<Self> {
         require!(
             min_reader_version >= MIN_VALID_RW_VERSION,
-            KernelError::InvalidProtocol(format!(
+            KernelError::from(KernelErrorCondition::InvalidProtocol(format!(
                 "min_reader_version must be >= {MIN_VALID_RW_VERSION}, got {min_reader_version}"
-            ))
+            )))
         );
         require!(
             min_writer_version >= MIN_VALID_RW_VERSION,
-            KernelError::InvalidProtocol(format!(
+            KernelError::from(KernelErrorCondition::InvalidProtocol(format!(
                 "min_writer_version must be >= {MIN_VALID_RW_VERSION}, got {min_writer_version}"
-            ))
+            )))
         );
 
         let reader_features = parse_features(reader_features);
@@ -2204,7 +2205,7 @@ mod tests {
     use crate::expressions::{Scalar, StructData};
     use crate::schema::{DataType, MapType, StructField, schema, schema_ref};
     use crate::unit_test_utils::assert_result_error_with_message;
-    use crate::{DeltaErrorCondition, Error, create_row};
+    use crate::{DeltaErrorCondition, Error, KernelErrorCondition, create_row};
 
     #[rstest]
     #[case::add(ADD_NAME, Some("path"))]
@@ -2364,7 +2365,7 @@ mod tests {
             .unwrap()
             .downcast_ref::<KernelError>()
             .unwrap();
-        let KernelError::MalformedJson(source) = source.condition() else {
+        let KernelErrorCondition::MalformedJson(source) = source.condition() else {
             panic!("expected original JSON error")
         };
         let original = serde_json::from_str::<StructType>(&metadata.schema_string).unwrap_err();
@@ -2386,10 +2387,13 @@ mod tests {
             schema_string: schema_string.to_owned().into(),
             ..Default::default()
         };
-        assert!(
-            matches!(metadata.parse_schema().unwrap_err(), Error::Kernel(error)
-            if matches!(error.condition(), crate::KernelErrorCondition::MalformedJson(_)))
-        );
+        assert!(matches!(
+            metadata.parse_schema().unwrap_err(),
+            Error::Kernel(error) if matches!(
+                error.condition(),
+                KernelErrorCondition::MalformedJson(_)
+            )
+        ));
         let ordinary = serde_json::from_str::<StructType>(schema_string).unwrap_err();
         assert!(ordinary.to_string().contains("expected a boolean"));
     }
@@ -2452,7 +2456,7 @@ mod tests {
         let Error::Kernel(error) = metadata.parse_schema().unwrap_err() else {
             panic!("expected Kernel error")
         };
-        let KernelError::MalformedJson(actual) = error.condition() else {
+        let KernelErrorCondition::MalformedJson(actual) = error.condition() else {
             panic!("expected original JSON error")
         };
         assert_eq!(actual.to_string(), original.to_string());
@@ -2479,7 +2483,7 @@ mod tests {
         let Error::Kernel(error) = schema_decode_error(original) else {
             panic!("expected Kernel error for {message}")
         };
-        let KernelError::MalformedJson(actual) = error.condition() else {
+        let KernelErrorCondition::MalformedJson(actual) = error.condition() else {
             panic!("expected original JSON error")
         };
         assert_eq!(actual.to_string(), message);
@@ -2534,7 +2538,7 @@ mod tests {
             .unwrap()
             .downcast_ref::<KernelError>()
             .unwrap();
-        let KernelError::Schema(actual) = source.condition() else {
+        let KernelErrorCondition::Schema(actual) = source.condition() else {
             panic!("expected original schema error")
         };
         assert_eq!(actual, &original.to_string());
@@ -2573,13 +2577,13 @@ mod tests {
                     .unwrap()
                     .downcast_ref::<KernelError>()
                     .unwrap();
-                let KernelError::Schema(actual) = source.condition() else {
+                let KernelErrorCondition::Schema(actual) = source.condition() else {
                     panic!("expected original schema error")
                 };
                 assert_eq!(actual, &original.to_string());
             }
             Error::Kernel(error) if !unsupported_first => {
-                let KernelError::MalformedJson(actual) = error.condition() else {
+                let KernelErrorCondition::MalformedJson(actual) = error.condition() else {
                     panic!("expected original JSON error")
                 };
                 assert_eq!(actual.to_string(), original.to_string());
@@ -2610,14 +2614,7 @@ mod tests {
             let Error::Kernel(error) = result.unwrap_err() else {
                 panic!("expected Kernel error")
             };
-            let error = match error {
-                KernelError::Backtraced { source, .. } => *source,
-                error => error,
-            };
-            assert!(matches!(
-                error.condition(),
-                crate::KernelErrorCondition::Schema(_)
-            ));
+            assert!(matches!(error.condition(), KernelErrorCondition::Schema(_)));
         } else {
             result.unwrap();
         }
@@ -2686,30 +2683,23 @@ mod tests {
                 .unwrap();
             assert!(matches!(
                 source.condition(),
-                crate::KernelErrorCondition::Schema(_)
+                KernelErrorCondition::Schema(_)
             ));
             return;
         }
         let Error::Kernel(error) = error else {
             panic!("expected Kernel error")
         };
-        let error = match error {
-            KernelError::Backtraced { source, .. } => *source,
-            error => error,
-        };
         match expected_error {
             "MalformedJson" => {
                 assert!(
-                    matches!(
-                        error.condition(),
-                        crate::KernelErrorCondition::MalformedJson(_)
-                    ),
+                    matches!(error.condition(), KernelErrorCondition::MalformedJson(_)),
                     "got: {error:?}"
                 )
             }
             "Schema" => {
                 assert!(
-                    matches!(error.condition(), crate::KernelErrorCondition::Schema(_)),
+                    matches!(error.condition(), KernelErrorCondition::Schema(_)),
                     "got: {error:?}"
                 )
             }
@@ -2982,13 +2972,16 @@ mod tests {
         } in invalid_protocols
         {
             assert!(matches!(
-                Protocol::try_new(
-                    min_reader_version,
-                    min_writer_version,
-                    reader_features,
-                    writer_features
-                ),
-                Err(KernelError::InvalidProtocol(_)),
+                &(Protocol::try_new(
+                                min_reader_version,
+                                min_writer_version,
+                                reader_features,
+                                writer_features
+                            )),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::InvalidProtocol(_)
+                )
             ));
         }
     }
@@ -3062,7 +3055,10 @@ mod tests {
             assert!(
                 matches!(
                     &res,
-                    Err(KernelError::InvalidProtocol(error)) if error.to_string().contains(error_msg)
+                    Err(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::InvalidProtocol(error) if error.to_string().contains(error_msg)
+                    )
                 ),
                 "Expected message containing:\t{error_msg}\nBut got:{res:?}\n"
             );

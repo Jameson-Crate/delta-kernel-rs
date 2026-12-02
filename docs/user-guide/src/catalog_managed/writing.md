@@ -142,7 +142,7 @@ match commit_result {
     CommitResult::Retryable(retryable) => {
         // Transient I/O error. `retryable.error` gives the underlying cause;
         // `retryable.transaction` is the original transaction you can retry
-        // without rebasing. Kernel reaches this arm only for `KernelError::IOError`
+        // without rebasing. Kernel reaches this arm only for `KernelErrorCondition::IOError`
         // variants; return other error kinds as-is rather than disguising
         // them as IOError to force retry.
     }

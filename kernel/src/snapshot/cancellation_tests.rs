@@ -14,7 +14,7 @@ use crate::unit_test_utils::recording_reads::{Read, RecordingReads};
 use crate::unit_test_utils::{
     CapturingReporter, copy_test_table, install_thread_local_metrics_reporter,
 };
-use crate::{CancellationTokenRef, Error, KernelError, Snapshot};
+use crate::{CancellationTokenRef, Error, KernelErrorCondition, Snapshot};
 
 #[rstest]
 #[case::json("table-without-dv-small", Read::Json)]
@@ -45,7 +45,13 @@ fn ordinary_protocol_metadata_replay_propagates_cancellation_after_batch() {
         .with_cancellation_token(token)
         .build(&reads.engine());
     assert!(
-        matches!(result, Err(Error::Kernel(KernelError::Cancelled))),
+        matches!(
+            &(result),
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
+        ),
         "{result:?}"
     );
     assert_eq!(
@@ -88,7 +94,13 @@ fn stale_crc_replay_keeps_builder_token(
             .build(&engine)
     };
     if cancel_after_batch.is_some() {
-        assert!(matches!(result, Err(Error::Kernel(KernelError::Cancelled))));
+        assert!(matches!(
+            &(result),
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
+        ));
     } else {
         let snapshot = result.unwrap();
         assert_eq!(snapshot.version(), 1);
@@ -148,7 +160,13 @@ fn only_cancelled_crc_read_blocks_incremental_snapshot_build(
         return;
     }
 
-    assert!(matches!(result, Err(Error::Kernel(KernelError::Cancelled))));
+    assert!(matches!(
+        &(result),
+        Err(Error::Kernel(kernel_error)) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::Cancelled
+        )
+    ));
     assert_eq!(read_events.last(), Some(&Read::Crc));
     assert!(!read_events.contains(&Read::Json));
     let events = reporter.events();
@@ -211,7 +229,13 @@ fn engine_reported_cancellation_without_token_preserves_failure_duration(
     } else {
         Snapshot::builder_for(url).build(&reads.engine())
     };
-    assert!(matches!(result, Err(Error::Kernel(KernelError::Cancelled))));
+    assert!(matches!(
+        &(result),
+        Err(Error::Kernel(kernel_error)) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::Cancelled
+        )
+    ));
     assert_eq!(reads.events.lock().unwrap().last(), Some(&failed_read));
     let events = reporter.events();
     let (duration, load_type) = events
@@ -274,7 +298,13 @@ fn reader_stale_crc_replay_is_cancellable(
         .with_cancellation_token(reads.token.clone() as CancellationTokenRef);
     let result = reader.get_domain_metadata(domain, &reads.engine());
     if cancelled {
-        assert!(matches!(result, Err(KernelError::Cancelled)));
+        assert!(matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
+        ));
     } else {
         assert_eq!(result.unwrap().as_deref(), expected);
     }

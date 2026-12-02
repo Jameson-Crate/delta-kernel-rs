@@ -426,9 +426,10 @@ pub(crate) fn timestamp_to_version(
                 None,
                 HistoryCommitType::Recreatable,
             )
-            .map_err(|e| match e {
-                DeltaError::LogHistory(inner) => *inner,
-                _ => LogHistoryError::internal("failed to get earliest commit", e),
+            .map_err(|error| {
+                error.try_into_log_history_error().unwrap_or_else(|error| {
+                    LogHistoryError::internal("failed to get earliest commit", error)
+                })
             })?;
             let limit = snapshot
                 .version()
@@ -717,11 +718,11 @@ pub fn timestamp_range_to_versions(
 /// # Errors
 /// - Propagates any error from listing the log directory.
 /// - [`LogHistoryError::NoCommitsFound`] when the log directory contains no commits.
-/// - [`DeltaError::Generic`] when there is no publised file-system commit and the earliest ratified
-///   CCv2 commit is v0. For a catalog-managed table, v0 must be a published file-system commit
-///   before the catalog exposes the table. Otherwise a filesystem-only client could list an empty
-///   `_delta_log/` and "create" a table at the same location. An empty listing here therefore
-///   indicates a broken invariant rather than a normal missing version.
+/// - [`crate::KernelErrorCondition::Generic`] when there is no publised file-system commit and the
+///   earliest ratified CCv2 commit is v0. For a catalog-managed table, v0 must be a published
+///   file-system commit before the catalog exposes the table. Otherwise a filesystem-only client
+///   could list an empty `_delta_log/` and "create" a table at the same location. An empty listing
+///   here therefore indicates a broken invariant rather than a normal missing version.
 #[tracing::instrument(skip(engine), ret, err)]
 fn get_earliest_published_commit_version(
     engine: &dyn Engine,
@@ -883,7 +884,7 @@ pub enum HistoryCommitType {
 /// - [`LogHistoryError::NoRecreatableCommit`] when `commit_type` is
 ///   [`HistoryCommitType::Recreatable`], commits exist, but neither `00...00.json` nor a checkpoint
 ///   anchoring the smallest commit is present.
-/// - [`DeltaError::Generic`] when the listing yields no commits and
+/// - [`crate::KernelErrorCondition::Generic`] when the listing yields no commits and
 ///   `earliest_ratified_commit_version` is `Some(0)`, flagging a broken catalog-managed invariant
 ///   (ratified commit 0 with no published filesystem commit).
 #[tracing::instrument(skip(engine), err, ret, fields(enable_call_frame))]
@@ -931,7 +932,8 @@ mod tests {
     use crate::utils::FoldWithOption as _;
     use crate::{
         EngineData, FileDataReadResultIterator, FileMeta, FileSize, FilteredEngineData,
-        JsonHandler, KernelError, KernelResultIterator, PredicateRef, Version,
+        JsonHandler, KernelError, KernelErrorCondition, KernelResultIterator, PredicateRef,
+        Version,
     };
 
     fn get_test_schema() -> SchemaRef {
@@ -1641,9 +1643,14 @@ mod tests {
         let res = timestamp_range_to_versions(&snapshot, &engine, 300, Some(100));
         assert!(
             matches!(
-                res,
-                Err(crate::KernelError::LogHistory(ref e))
-                    if matches!(**e, LogHistoryError::InvalidTimestampRange { .. })
+                &(res),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::LogHistory(e) if matches!(
+                        **e,
+                        LogHistoryError::InvalidTimestampRange { .. }
+                    )
+                )
             ),
             "{res:?}"
         );
@@ -1668,9 +1675,14 @@ mod tests {
         let res = timestamp_range_to_versions(&snapshot, &engine, 51, Some(149));
         assert!(
             matches!(
-                res,
-                Err(crate::KernelError::LogHistory(ref e))
-                    if matches!(**e, LogHistoryError::EmptyTimestampRange { between_version: 0, .. })
+                &(res),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::LogHistory(e) if matches!(
+                        **e,
+                        LogHistoryError::EmptyTimestampRange { between_version: 0, .. }
+                    )
+                )
             ),
             "{res:?}"
         );
@@ -2108,7 +2120,13 @@ mod tests {
         let engine = CancellableEngine::new(&engine, token);
         let result = get_earliest_commit(&engine, &log_root, None, commit_type);
         if cancelled {
-            assert!(matches!(result, Err(KernelError::Cancelled)));
+            assert!(matches!(
+                &(result),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Cancelled
+                )
+            ));
         } else {
             assert_eq!(result.unwrap(), 0);
         }
@@ -2136,7 +2154,16 @@ mod tests {
             Bound::LeastUpper => first_version_after(&snapshot, &engine, 150, commit_type),
         };
         if cancelled {
-            assert!(matches!(result, Err(KernelError::Cancelled)), "{result:?}");
+            assert!(
+                matches!(
+                    &(result),
+                    Err(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::Cancelled
+                    )
+                ),
+                "{result:?}"
+            );
         } else {
             let expected = match bound {
                 Bound::GreatestLower => CommitAt::new(0, 100),
@@ -2177,7 +2204,7 @@ mod tests {
                 && self.target_reads.fetch_add(1, AtomicOrdering::SeqCst) > 0
             {
                 return Err(if self.cancelled {
-                    KernelError::Cancelled
+                    KernelError::from(KernelErrorCondition::Cancelled)
                 } else {
                     KernelError::generic("boundary read failed")
                 });
@@ -2228,8 +2255,11 @@ mod tests {
         assert_eq!(json.target_reads.load(AtomicOrdering::SeqCst), 2);
         if cancelled {
             assert!(matches!(
-                result.map_err(KernelError::from),
-                Err(KernelError::Cancelled)
+                &(result.map_err(KernelError::from)),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Cancelled
+                )
             ));
         } else {
             assert!(matches!(
@@ -2359,15 +2389,42 @@ mod tests {
         match expected {
             Expected::Version(v) => assert_eq!(res.unwrap(), v),
             Expected::NoCommitsFound => assert!(
-                matches!(&res, Err(DeltaError::LogHistory(e)) if matches!(**e, LogHistoryError::NoCommitsFound { .. })),
+                matches!(
+                    &res,
+                    Err(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::LogHistory(e) if matches!(
+                            **e,
+                            LogHistoryError::NoCommitsFound { .. }
+                        )
+                    )
+                ),
                 "expected NoCommitsFound error, got {res:?}"
             ),
             Expected::NoRecreatableCommit => assert!(
-                matches!(&res, Err(DeltaError::LogHistory(e)) if matches!(**e, LogHistoryError::NoRecreatableCommit { .. })),
+                matches!(
+                    &res,
+                    Err(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::LogHistory(e) if matches!(
+                            **e,
+                            LogHistoryError::NoRecreatableCommit { .. }
+                        )
+                    )
+                ),
                 "expected NoRecreatableCommit error, got {res:?}"
             ),
             Expected::CCv2MissingV0FilesystemCommit => {
-                assert!(matches!(res, Err(DeltaError::Generic(_))), "{res:?}")
+                assert!(
+                    matches!(
+                        &(res),
+                        Err(kernel_error) if matches!(
+                            kernel_error.condition(),
+                            KernelErrorCondition::Generic(_)
+                        )
+                    ),
+                    "{res:?}"
+                )
             }
         }
     }
@@ -2434,11 +2491,29 @@ mod tests {
         match expected {
             Expected::Version(v) => assert_eq!(res.unwrap(), v),
             Expected::NoCommitsFound => assert!(
-                matches!(res, Err(DeltaError::LogHistory(ref e)) if matches!(**e, LogHistoryError::NoCommitsFound { .. })),
+                matches!(
+                    &(res),
+                    Err(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::LogHistory(e) if matches!(
+                            **e,
+                            LogHistoryError::NoCommitsFound { .. }
+                        )
+                    )
+                ),
                 "{res:?}"
             ),
             Expected::CCv2MissingV0FilesystemCommit => {
-                assert!(matches!(res, Err(DeltaError::Generic(_))), "{res:?}")
+                assert!(
+                    matches!(
+                        &(res),
+                        Err(kernel_error) if matches!(
+                            kernel_error.condition(),
+                            KernelErrorCondition::Generic(_)
+                        )
+                    ),
+                    "{res:?}"
+                )
             }
             Expected::NoRecreatableCommit => {
                 unreachable!(

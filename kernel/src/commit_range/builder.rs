@@ -14,7 +14,7 @@ use crate::log_segment_files::{
 use crate::path::{LogPathFileType, ParsedLogPath};
 use crate::snapshot::SnapshotRef;
 use crate::utils::require;
-use crate::{Engine, KernelError, KernelResult, LogPath, Version};
+use crate::{Engine, KernelError, KernelErrorCondition, KernelResult, LogPath, Version};
 
 /// Builder for a [`CommitRange`].
 ///
@@ -130,13 +130,16 @@ impl CommitRangeBuilder {
     /// the snapshot's log segment. Neither path reads commit JSON.
     ///
     /// With commit range validation enabled, returns:
-    /// - [`KernelError::MissingVersion`] if the listed commits are non-contiguous, or if a
-    ///   snapshot-derived range requires a commit beyond the snapshot's log segment and the
+    /// - [`crate::KernelErrorCondition::MissingVersion`] if the listed commits are non-contiguous,
+    ///   or if a snapshot-derived range requires a commit beyond the snapshot's log segment and the
     ///   supplied catalog tail.
-    /// - [`KernelError::StartVersionNotFound`] if the requested start is unavailable but later
-    ///   versions exist. The error carries the earliest still-available version.
-    /// - [`KernelError::EmptyLog`] if no commit is available in the requested range.
-    /// - [`KernelError::CommitRange`] if the resolved version range is invalid (start > end).
+    /// - [`crate::KernelErrorCondition::StartVersionNotFound`] if the requested start is
+    ///   unavailable but later versions exist. The error carries the earliest still-available
+    ///   version.
+    /// - [`crate::KernelErrorCondition::EmptyLog`] if no commit is available in the requested
+    ///   range.
+    /// - [`crate::KernelErrorCondition::CommitRange`] if the resolved version range is invalid
+    ///   (start > end).
     ///
     /// Disabling validation allows empty and reversed ranges and defers gap checks to
     /// `CommitRange::commit_files`.
@@ -210,16 +213,16 @@ impl CommitRangeBuilder {
 
     fn validate_supported_modes(&self) -> KernelResult<()> {
         if self.snapshot.is_some() && !self.commit_range_validation {
-            return Err(KernelError::CommitRange(
+            return Err(KernelError::from(KernelErrorCondition::CommitRange(
                 "Disabling commit range validation is only supported for path-based commit ranges"
                     .to_string(),
-            ));
+            )));
         }
         if self.commit_ordering == CommitOrdering::DescendingOrder && !self.commit_range_validation
         {
-            return Err(KernelError::CommitRange(
+            return Err(KernelError::from(KernelErrorCondition::CommitRange(
                 "Disabling commit range validation requires ascending commit ordering".to_string(),
-            ));
+            )));
         }
         Ok(())
     }
@@ -274,7 +277,10 @@ impl CommitRangeBuilder {
             configured_end_version,
         )?
         .ascending_commit_files;
-        let last_version = commit_files.last().ok_or(KernelError::EmptyLog)?.version;
+        let last_version = commit_files
+            .last()
+            .ok_or(KernelError::from(KernelErrorCondition::EmptyLog))?
+            .version;
         let end_version = configured_end_version.unwrap_or(last_version);
         Ok(ResolvedCommitFiles {
             commit_files,
@@ -358,7 +364,10 @@ impl CommitRangeBuilder {
         validate_start_version_available(start_version, commit_files.first())?;
         validate_commit_files_sorted(commit_files)?;
         validate_commit_files_contiguous(commit_files)?;
-        let last_version = commit_files.last().ok_or(KernelError::EmptyLog)?.version;
+        let last_version = commit_files
+            .last()
+            .ok_or(KernelError::from(KernelErrorCondition::EmptyLog))?
+            .version;
         validate_terminal_commit_available(end_version, last_version)
     }
 
@@ -366,10 +375,10 @@ impl CommitRangeBuilder {
         if let Some(max_catalog_version) = self.max_catalog_version {
             require!(
                 self.start_version <= max_catalog_version,
-                KernelError::MaxCatalogVersion(format!(
+                KernelError::from(KernelErrorCondition::MaxCatalogVersion(format!(
                     "Start version {} exceeds max catalog version {max_catalog_version}",
                     self.start_version
-                ))
+                )))
             );
         }
         validate_catalog_managed_log_tail(
@@ -403,8 +412,8 @@ struct ResolvedCommitFiles {
 
 fn validate_version_range(start: Version, end: Version) -> KernelResult<()> {
     if start > end {
-        return Err(KernelError::CommitRange(format!(
-            "start_version ({start}) must be <= end_version ({end})",
+        return Err(KernelError::from(KernelErrorCondition::CommitRange(
+            format!("start_version ({start}) must be <= end_version ({end})",),
         )));
     }
 
@@ -418,7 +427,9 @@ fn validate_terminal_commit_available(end: Version, available_end: Version) -> K
                 "Commit version overflow while validating the end of a commit range",
             )
         })?;
-        return Err(KernelError::MissingVersion(missing_version));
+        return Err(KernelError::from(KernelErrorCondition::MissingVersion(
+            missing_version,
+        )));
     }
     Ok(())
 }
@@ -438,7 +449,10 @@ mod tests {
     use crate::engine::sync::SyncEngine;
     use crate::path::LogPathFileType;
     use crate::utils::FoldWithOption as _;
-    use crate::{Engine, FileMeta, KernelResultIterator, LogPath, Snapshot, StorageHandler};
+    use crate::{
+        Engine, FileMeta, KernelErrorCondition, KernelResultIterator, LogPath, Snapshot,
+        StorageHandler,
+    };
 
     #[derive(Default)]
     struct TestStorageHandler {
@@ -553,7 +567,13 @@ mod tests {
             .build(&engine);
 
         assert!(
-            matches!(result, Err(KernelError::CommitRange(_))),
+            matches!(
+                &(result),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::CommitRange(_)
+                )
+            ),
             "expected CommitRange error"
         );
         assert_result_error_with_message(result, "only supported for path-based commit ranges");
@@ -569,7 +589,13 @@ mod tests {
             .build(&engine);
 
         assert!(
-            matches!(result, Err(KernelError::CommitRange(_))),
+            matches!(
+                &(result),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::CommitRange(_)
+                )
+            ),
             "expected CommitRange error"
         );
         assert_result_error_with_message(result, "requires ascending commit ordering");
@@ -682,14 +708,12 @@ mod tests {
             .expect_err("must error");
         match expected_missing_version {
             Some(version) => {
-                assert!(
-                    matches!(err.condition(), crate::KernelErrorCondition::MissingVersion(v) if *v == version)
-                );
+                assert!(matches!(
+                    err.condition(),
+                    KernelErrorCondition::MissingVersion(v) if *v == version
+                ));
             }
-            None => assert!(matches!(
-                err.condition(),
-                crate::KernelErrorCondition::EmptyLog
-            )),
+            None => assert!(matches!(err.condition(), KernelErrorCondition::EmptyLog)),
         }
     }
 
@@ -706,8 +730,7 @@ mod tests {
             .expect_err("must error");
         assert!(matches!(
             err.condition(),
-            crate::KernelErrorCondition::CommitRange(message)
-                if message.contains("start_version (1) must be <= end_version (0)")
+            KernelErrorCondition::CommitRange(message) if message.contains("start_version (1) must be <= end_version (0)")
         ));
     }
 
@@ -728,7 +751,7 @@ mod tests {
             .expect_err("commit at version 1 must be unavailable after checkpoint filtering");
         assert!(matches!(
             err.condition(),
-            crate::KernelErrorCondition::StartVersionNotFound {
+            KernelErrorCondition::StartVersionNotFound {
                 requested: 1,
                 earliest: 3
             }
@@ -828,7 +851,7 @@ mod tests {
 
         assert!(matches!(
             err.condition(),
-            crate::KernelErrorCondition::MissingVersion(2)
+            KernelErrorCondition::MissingVersion(2)
         ));
     }
 
@@ -843,8 +866,11 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert!(matches!(
-            CommitRangeBuilder::validate_complete_range(0, 1, &commit_files),
-            Err(KernelError::InvalidLogSegment(_))
+            &(CommitRangeBuilder::validate_complete_range(0, 1, &commit_files)),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidLogSegment(_)
+            )
         ));
     }
 
@@ -906,7 +932,7 @@ mod tests {
         if let Some(expected_error) = expected_error {
             assert!(matches!(
                 (result.unwrap_err()).condition(),
-                crate::KernelErrorCondition::MaxCatalogVersion(message) if message.contains(expected_error)
+                KernelErrorCondition::MaxCatalogVersion(message) if message.contains(expected_error)
             ));
         } else {
             let range = result.unwrap();
@@ -943,7 +969,7 @@ mod tests {
 
         assert!(matches!(
             err.condition(),
-            crate::KernelErrorCondition::LogTailVersionsNotContiguous { .. }
+            KernelErrorCondition::LogTailVersionsNotContiguous { .. }
         ));
     }
 
@@ -998,7 +1024,7 @@ mod tests {
 
         assert!(matches!(
             err.condition(),
-            crate::KernelErrorCondition::InvalidLogPath(_)
+            KernelErrorCondition::InvalidLogPath(_)
         ));
     }
 
@@ -1012,7 +1038,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             start_err.condition(),
-            crate::KernelErrorCondition::MaxCatalogVersion(_)
+            KernelErrorCondition::MaxCatalogVersion(_)
         ));
 
         let end_err = CommitRange::builder_for(table_root.as_str(), 0)
@@ -1022,7 +1048,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             end_err.condition(),
-            crate::KernelErrorCondition::MaxCatalogVersion(_)
+            KernelErrorCondition::MaxCatalogVersion(_)
         ));
     }
 

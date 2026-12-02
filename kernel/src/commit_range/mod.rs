@@ -6,7 +6,8 @@
 //! By default, [`CommitRangeBuilder::build`] validates that the range's commits are present and
 //! contiguous. With the `internal-api` feature, a path-based builder may disable that build-time
 //! validation to allow empty or reversed ranges; `CommitRange::commit_files` then detects proven
-//! version gaps lazily, and [`CommitRange::commits`] returns [`KernelError::CommitRange`].
+//! version gaps lazily, and [`CommitRange::commits`] returns
+//! [`crate::KernelErrorCondition::CommitRange`].
 //!
 //! Two construction paths, differing only in how `_delta_log/` is listed at build time:
 //! - [`CommitRange::builder_for`]: lists `_delta_log/` for the requested range.
@@ -49,6 +50,7 @@
 //! # Ok::<(), delta_kernel::Error>(())
 //! ```
 
+use crate::KernelErrorCondition;
 mod actions;
 mod builder;
 
@@ -137,12 +139,12 @@ impl CommitRange {
     /// Iterator over the range's commit files in ascending version order.
     ///
     /// With `fail_on_data_loss` enabled, a missing start version yields
-    /// [`KernelError::StartVersionNotFound`] and a later gap yields
-    /// [`KernelError::MissingVersion`]. Either is reported only when a later observed commit
-    /// proves it, and the iterator ends after that error. Otherwise, available files are
-    /// yielded across gaps.
+    /// [`crate::KernelErrorCondition::StartVersionNotFound`] and a later gap yields
+    /// [`crate::KernelErrorCondition::MissingVersion`]. Either is reported only when a later
+    /// observed commit proves it, and the iterator ends after that error. Otherwise, available
+    /// files are yielded across gaps.
     ///
-    /// Returns [`KernelError::CommitRange`] if the range was not built with
+    /// Returns [`crate::KernelErrorCondition::CommitRange`] if the range was not built with
     /// [`CommitOrdering::AscendingOrder`].
     #[internal_api]
     #[cfg_attr(not(feature = "internal-api"), allow(dead_code))]
@@ -151,9 +153,9 @@ impl CommitRange {
     ) -> KernelResult<impl KernelResultIterator<ParsedLogPath> + use<>> {
         require!(
             self.supports_commit_files,
-            KernelError::CommitRange(
+            KernelError::from(KernelErrorCondition::CommitRange(
                 "Commit file iteration is not supported for this range".to_string()
-            )
+            ))
         );
         Ok(CommitFileIterator {
             files: self.commit_files.clone().into_iter(),
@@ -184,10 +186,10 @@ impl CommitRange {
     /// [`CommitRangeBuilder::build`]. Ranges built with commit range validation disabled may
     /// contain gaps; enumerate their raw files with `commit_files` instead.
     ///
-    /// Returns [`KernelError::CommitRange`] if the range was built with commit range validation
-    /// disabled, if `actions` is empty, or if `start_snapshot` belongs to a different table or its
-    /// version does not match the range anchor. Returns `Err` if `actions` contains duplicate kinds
-    /// or the table does not support scanning.
+    /// Returns [`crate::KernelErrorCondition::CommitRange`] if the range was built with commit
+    /// range validation disabled, if `actions` is empty, or if `start_snapshot` belongs to a
+    /// different table or its version does not match the range anchor. Returns `Err` if
+    /// `actions` contains duplicate kinds or the table does not support scanning.
     pub fn commits(
         &self,
         engine: Arc<dyn Engine>,
@@ -196,34 +198,40 @@ impl CommitRange {
     ) -> Result<impl Iterator<Item = Result<CommitAction>> + Send + use<>> {
         require!(
             self.supports_commit_actions,
-            Error::Kernel(KernelError::CommitRange(
+            Error::Kernel(KernelError::from(KernelErrorCondition::CommitRange(
                 "Commit action iteration is not supported for this range".to_string()
-            ))
+            )))
         );
         if actions.is_empty() {
-            return Err(Error::Kernel(KernelError::CommitRange(
-                "at least one DeltaAction must be requested".to_string(),
+            return Err(Error::Kernel(KernelError::from(
+                KernelErrorCondition::CommitRange(
+                    "at least one DeltaAction must be requested".to_string(),
+                ),
             )));
         }
 
         let (latest_protocol, latest_metadata) = match &start_snapshot {
             Some(snapshot) => {
                 if snapshot.table_root() != &self.table_root {
-                    return Err(Error::Kernel(KernelError::CommitRange(format!(
-                        "snapshot table root ({}) does not match commit range table root ({})",
-                        snapshot.table_root(),
-                        self.table_root,
-                    ))));
+                    return Err(Error::Kernel(KernelError::from(
+                        KernelErrorCondition::CommitRange(format!(
+                            "snapshot table root ({}) does not match commit range table root ({})",
+                            snapshot.table_root(),
+                            self.table_root,
+                        )),
+                    )));
                 }
                 let (anchor_version, anchor_name) = match self.commit_ordering {
                     CommitOrdering::AscendingOrder => (self.start_version, "start_version"),
                     CommitOrdering::DescendingOrder => (self.end_version, "end_version"),
                 };
                 if snapshot.version() != anchor_version {
-                    return Err(Error::Kernel(KernelError::CommitRange(format!(
-                        "snapshot version {} does not match {anchor_name} ({anchor_version})",
-                        snapshot.version(),
-                    ))));
+                    return Err(Error::Kernel(KernelError::from(
+                        KernelErrorCondition::CommitRange(format!(
+                            "snapshot version {} does not match {anchor_name} ({anchor_version})",
+                            snapshot.version(),
+                        )),
+                    )));
                 }
                 let table_config = snapshot.table_configuration();
                 table_config.ensure_operation_supported(Operation::Scan)?;
@@ -294,12 +302,12 @@ impl CommitFileIterator {
         let expected = self.expected_version?;
         (self.fail_on_data_loss && expected != observed).then(|| {
             if expected == self.start_version {
-                KernelError::StartVersionNotFound {
+                KernelError::from(KernelErrorCondition::StartVersionNotFound {
                     requested: self.start_version,
                     earliest: observed,
-                }
+                })
             } else {
-                KernelError::MissingVersion(expected)
+                KernelError::from(KernelErrorCondition::MissingVersion(expected))
             }
         })
     }
@@ -359,16 +367,16 @@ impl CommitActionsIterator {
 
 /// Adds commit-version context while preserving protocol error kinds and typed cancellation.
 fn with_version_context(version: Version, err: KernelError) -> KernelError {
-    match err.condition() {
-        crate::KernelErrorCondition::Cancelled => KernelError::Cancelled,
-        crate::KernelErrorCondition::Unsupported(msg) => {
-            KernelError::Unsupported(format!("commit v={version}: {msg}"))
+    err.map_condition(|condition| match condition {
+        KernelErrorCondition::Cancelled => KernelErrorCondition::Cancelled,
+        KernelErrorCondition::Unsupported(msg) => {
+            KernelErrorCondition::Unsupported(format!("commit v={version}: {msg}"))
         }
-        crate::KernelErrorCondition::InvalidProtocol(msg) => {
-            KernelError::InvalidProtocol(format!("commit v={version}: {msg}"))
+        KernelErrorCondition::InvalidProtocol(msg) => {
+            KernelErrorCondition::InvalidProtocol(format!("commit v={version}: {msg}"))
         }
-        other => KernelError::generic(format!("commit v={version}: {other}")),
-    }
+        other => KernelErrorCondition::Generic(format!("commit v={version}: {other}")),
+    })
 }
 
 impl Iterator for CommitActionsIterator {
@@ -457,7 +465,7 @@ mod tests {
     use crate::object_store::memory::InMemory;
     use crate::unit_test_utils::TestCancellationToken;
     use crate::utils::FoldWithOption as _;
-    use crate::{DeltaError, DeltaErrorCondition, Error, LogPath, Snapshot};
+    use crate::{DeltaError, DeltaErrorCondition, Error, KernelErrorCondition, LogPath, Snapshot};
 
     /// Open a `CommitRange` over `table-with-dv-small` with a matching anchor snapshot.
     /// `start_version` drives both the range's start version and the snapshot's version.
@@ -489,8 +497,11 @@ mod tests {
         let context = std::error::Error::source(&error).unwrap();
         assert_eq!(context.to_string(), "commit v=7");
         assert!(matches!(
-            context.source().unwrap().downcast_ref::<KernelError>(),
-            Some(KernelError::Generic(message)) if message == "negative version"
+            &(context.source().unwrap().downcast_ref::<KernelError>()),
+            Some(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(message) if message == "negative version"
+            )
         ));
     }
 
@@ -541,7 +552,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             source.condition(),
-            crate::KernelErrorCondition::Generic(message) if message == "Duplicate partition column: 'p'"
+            KernelErrorCondition::Generic(message) if message == "Duplicate partition column: 'p'"
         ));
     }
 
@@ -586,7 +597,13 @@ mod tests {
         }
         let result = commits.next().unwrap();
         if cancelled {
-            assert!(matches!(result, Err(Error::Kernel(KernelError::Cancelled))));
+            assert!(matches!(
+                &(result),
+                Err(Error::Kernel(kernel_error)) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Cancelled
+                )
+            ));
         } else {
             assert_eq!(result.unwrap().version(), 0);
         }
@@ -911,11 +928,17 @@ mod tests {
     #[rstest::rstest]
     #[case::too_high_reader_version(
         r#"{"protocol":{"minReaderVersion":99,"minWriterVersion":99}}"#,
-        |err: &KernelError| matches!(err.condition(), crate::KernelErrorCondition::Unsupported(_)),
+        |err: &KernelError| matches!(
+            err.condition(),
+            crate::KernelErrorCondition::Unsupported(_)
+        ),
     )]
     #[case::too_low_reader_version(
         r#"{"protocol":{"minReaderVersion":0,"minWriterVersion":1}}"#,
-        |err: &KernelError| matches!(err.condition(), crate::KernelErrorCondition::InvalidProtocol(_)),
+        |err: &KernelError| matches!(
+            err.condition(),
+            crate::KernelErrorCondition::InvalidProtocol(_)
+        ),
     )]
     #[tokio::test]
     async fn test_commits_errors_on_unsupported_reader_version(
@@ -1032,8 +1055,11 @@ mod tests {
             .err()
             .unwrap();
         assert!(matches!(
-            err,
-            Error::Kernel(KernelError::CommitRange(message)) if message.contains(expected_anchor_name)
+            &(err),
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::CommitRange(message) if message.contains(expected_anchor_name)
+            )
         ));
     }
 
@@ -1053,8 +1079,11 @@ mod tests {
             .err()
             .unwrap();
         assert!(matches!(
-            err,
-            Error::Kernel(KernelError::CommitRange(message)) if message.contains("table root")
+            &(err),
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::CommitRange(message) if message.contains("table root")
+            )
         ));
     }
 
@@ -1066,8 +1095,11 @@ mod tests {
             .err()
             .unwrap();
         assert!(matches!(
-            err,
-            Error::Kernel(KernelError::CommitRange(message)) if message.contains("DeltaAction")
+            &(err),
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::CommitRange(message) if message.contains("DeltaAction")
+            )
         ));
     }
 
@@ -1202,8 +1234,14 @@ mod tests {
         if expects_unsupported {
             let err = result.expect_err("commit-driven validation must reject");
             assert!(
-                matches!(err, Error::Kernel(KernelError::Unsupported(_))),
-                "expected KernelError::Unsupported, got: {err:?}",
+                matches!(
+                    &(err),
+                    Error::Kernel(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::Unsupported(_)
+                    )
+                ),
+                "expected crate::KernelErrorCondition::Unsupported, got: {err:?}",
             );
         } else {
             result.expect("snapshot-less range must drain cleanly");
@@ -1231,10 +1269,15 @@ mod tests {
         let v0_result = iter.next().expect("v=0 commit yield slot");
         match v0_result {
             Ok(_) => panic!("v=0 must reject during iter.next()"),
-            Err(Error::Kernel(KernelError::Unsupported(msg))) => {
+            Err(Error::Kernel(error)) => {
+                let KernelErrorCondition::Unsupported(msg) = error.condition() else {
+                    panic!("expected Unsupported: {error:?}")
+                };
                 assert!(msg.contains("futureFeature"), "got: {msg}")
             }
-            Err(other) => panic!("expected KernelError::Unsupported, got: {other:?}"),
+            Err(other) => {
+                panic!("expected crate::KernelErrorCondition::Unsupported, got: {other:?}")
+            }
         }
     }
 
@@ -1418,8 +1461,11 @@ mod tests {
         match expected_commits_err {
             Some(msg) => {
                 assert!(matches!(
-                    commits,
-                    Err(Error::Kernel(KernelError::CommitRange(_)))
+                    &(commits),
+                    Err(Error::Kernel(kernel_error)) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::CommitRange(_)
+                    )
                 ));
                 assert_result_error_with_message(commits, msg);
             }
@@ -1435,7 +1481,13 @@ mod tests {
         let commit_files = range.commit_files();
         match expected_commit_files_err {
             Some(msg) => {
-                assert!(matches!(commit_files, Err(KernelError::CommitRange(_))));
+                assert!(matches!(
+                    &(commit_files),
+                    Err(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::CommitRange(_)
+                    )
+                ));
                 assert_result_error_with_message(commit_files, msg);
             }
             None => {
@@ -1487,7 +1539,10 @@ mod tests {
             Some(expected) => {
                 let error = files.next().unwrap().unwrap_err();
                 assert!(
-                    matches!(error.condition(), crate::KernelErrorCondition::MissingVersion(actual) if *actual == expected),
+                    matches!(
+                        error.condition(),
+                        KernelErrorCondition::MissingVersion(actual) if *actual == expected
+                    ),
                     "{error:?}"
                 );
             }
@@ -1529,8 +1584,7 @@ mod tests {
                 let error = files.next().unwrap().unwrap_err();
                 assert!(matches!(
                     error.condition(),
-                    crate::KernelErrorCondition::StartVersionNotFound { requested: 7, earliest }
-                        if *earliest == expected
+                    KernelErrorCondition::StartVersionNotFound { requested: 7, earliest } if *earliest == expected
                 ));
             }
             None => assert!(files.next().is_none()),
@@ -1542,18 +1596,18 @@ mod tests {
     #[case::contiguous(&[5, 6, 7], 5, Some(7), &[5, 6, 7], &[5, 6, 7], None)]
     #[case::missing_start(
         &[6, 7], 5, Some(7), &[6, 7], &[],
-        Some(KernelError::StartVersionNotFound { requested: 5, earliest: 6 }),
+        Some(KernelError::from(crate::KernelErrorCondition::StartVersionNotFound { requested: 5, earliest: 6 })),
     )]
     #[case::missing_interior(
-        &[5, 7], 5, Some(7), &[5, 7], &[5], Some(KernelError::MissingVersion(6)),
+        &[5, 7], 5, Some(7), &[5, 7], &[5], Some(KernelError::from(crate::KernelErrorCondition::MissingVersion(6))),
     )]
     #[case::proven_missing_tail(
-        &[5, 6, 8], 5, Some(7), &[5, 6], &[5, 6], Some(KernelError::MissingVersion(7)),
+        &[5, 6, 8], 5, Some(7), &[5, 6], &[5, 6], Some(KernelError::from(crate::KernelErrorCondition::MissingVersion(7))),
     )]
     #[case::unproven_missing_tail(&[5, 6], 5, Some(7), &[5, 6], &[5, 6], None)]
     #[case::only_beyond_end(
         &[8], 5, Some(7), &[], &[],
-        Some(KernelError::StartVersionNotFound { requested: 5, earliest: 8 }),
+        Some(KernelError::from(crate::KernelErrorCondition::StartVersionNotFound { requested: 5, earliest: 8 })),
     )]
     #[case::empty_table_bounded(&[], 5, Some(7), &[], &[], None)]
     #[case::empty_table_unbounded(&[], 5, None, &[], &[], None)]
@@ -1565,15 +1619,15 @@ mod tests {
     #[case::reversed_empty(&[6], 7, Some(5), &[], &[], None)]
     #[case::reversed_start_missing(
         &[8], 7, Some(5), &[], &[],
-        Some(KernelError::StartVersionNotFound { requested: 7, earliest: 8 }),
+        Some(KernelError::from(crate::KernelErrorCondition::StartVersionNotFound { requested: 7, earliest: 8 })),
     )]
     #[case::gap_beyond_complete_range(&[5, 6, 7, 9], 5, Some(7), &[5, 6, 7], &[5, 6, 7], None)]
     #[case::unbounded_interior(
-        &[5, 6, 8, 9], 5, None, &[5, 6, 8, 9], &[5, 6], Some(KernelError::MissingVersion(7)),
+        &[5, 6, 8, 9], 5, None, &[5, 6, 8, 9], &[5, 6], Some(KernelError::from(crate::KernelErrorCondition::MissingVersion(7))),
     )]
     #[case::unbounded_missing_start(
         &[7, 8], 5, None, &[7, 8], &[],
-        Some(KernelError::StartVersionNotFound { requested: 5, earliest: 7 }),
+        Some(KernelError::from(crate::KernelErrorCondition::StartVersionNotFound { requested: 5, earliest: 7 })),
     )]
     #[case::maximum_version(&[Version::MAX], Version::MAX, None, &[Version::MAX], &[Version::MAX], None)]
     #[tokio::test]
@@ -1628,20 +1682,23 @@ mod tests {
         assert!(iter.next().is_none());
 
         assert_eq!(yielded, expected_versions);
-        match (&first_err, &expected_err) {
+        match (
+            first_err.as_ref().map(KernelError::condition),
+            expected_err.as_ref().map(KernelError::condition),
+        ) {
             (None, None) => {}
             (
-                Some(KernelError::MissingVersion(actual)),
-                Some(KernelError::MissingVersion(expected)),
+                Some(KernelErrorCondition::MissingVersion(actual)),
+                Some(KernelErrorCondition::MissingVersion(expected)),
             ) => {
                 assert_eq!(actual, expected)
             }
             (
-                Some(KernelError::StartVersionNotFound {
+                Some(KernelErrorCondition::StartVersionNotFound {
                     requested,
                     earliest,
                 }),
-                Some(KernelError::StartVersionNotFound {
+                Some(KernelErrorCondition::StartVersionNotFound {
                     requested: expected_requested,
                     earliest: expected_earliest,
                 }),

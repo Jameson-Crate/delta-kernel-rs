@@ -19,8 +19,8 @@ use crate::snapshot::SnapshotRef;
 use crate::table_features::Operation;
 use crate::utils::require;
 use crate::{
-    Engine, EngineData, Error, FileDataReadResultIterator, FileMeta, KernelError, KernelResult,
-    PredicateRef, Result, Version,
+    Engine, EngineData, Error, FileDataReadResultIterator, FileMeta, KernelError,
+    KernelErrorCondition, KernelResult, PredicateRef, Result, Version,
 };
 
 /// Builder for an incremental scan over `(base_version, target_version]`. Construct via
@@ -102,7 +102,7 @@ impl IncrementalScanBuilder {
     ///
     /// # Errors
     /// - `Err` if `base_version >= target_snapshot.version()` (caller error).
-    /// - [`KernelError::Unsupported`] if typed partition value output is requested.
+    /// - [`crate::KernelErrorCondition::Unsupported`] if typed partition value output is requested.
     /// - A catalog-backed Delta error if a [`with_predicate`](Self::with_predicate) predicate
     ///   references an absent column or its path traverses a non-nested field.
     /// - `Err` if the target snapshot's protocol contains an unsupported reader feature.
@@ -155,10 +155,10 @@ impl IncrementalScanBuilder {
             .ascending_commit_files;
 
         // TODO(#2493): this "snapshot covers range" check becomes a typed error from
-        // `CommitRange::build` (e.g. `KernelError::CommitsUnavailable { missing: Range<Version>
-        // }`), pattern-matched here to return `None`. Reconcile that contract with
-        // `OriginalCommitsUnavailable`, whose bounds describe the required original commit range
-        // rather than the missing commits.
+        // `CommitRange::build` (e.g. `crate::KernelErrorCondition::CommitsUnavailable { missing:
+        // Range<Version> }`), pattern-matched here to return `None`. Reconcile that
+        // contract with `OriginalCommitsUnavailable`, whose bounds describe the required
+        // original commit range rather than the missing commits.
         if !self
             .target_snapshot
             .log_segment()
@@ -336,17 +336,18 @@ impl IncrementalScanStream {
     /// data structure they prefer.
     ///
     /// # Errors
-    /// - [`KernelError::IOError`], [`KernelError::ObjectStore`], or [`KernelError::Reqwest`] on
-    ///   transient I/O while reading commit JSONs. Retryable by rebuilding the stream.
-    /// - [`KernelError::FileNotFound`] if a commit was vacuumed between
+    /// - [`crate::KernelErrorCondition::IOError`], [`crate::KernelErrorCondition::ObjectStore`], or
+    ///   [`crate::KernelErrorCondition::Reqwest`] on transient I/O while reading commit JSONs.
+    ///   Retryable by rebuilding the stream.
+    /// - [`crate::KernelErrorCondition::FileNotFound`] if a commit was vacuumed between
     ///   [`IncrementalScanBuilder::build`] and stream consumption. Rebuilding will likely return
     ///   `Ok(None)` (commits unavailable); fall back to [`crate::Snapshot::scan_builder`].
-    /// - [`KernelError::MalformedJson`] or [`KernelError::Arrow`] (default-engine) on commit JSON
-    ///   corruption. Not retryable.
-    /// - [`KernelError::Generic`] on malformed `deletionVector` fields in a commit row, or on
-    ///   "cannot finish a stream that previously errored" when a terminal method is called after a
-    ///   prior `next()` returned `Err`. Rebuild to retry the latter; the former indicates table
-    ///   corruption.
+    /// - [`crate::KernelErrorCondition::MalformedJson`] or [`crate::KernelErrorCondition::Arrow`]
+    ///   (default-engine) on commit JSON corruption. Not retryable.
+    /// - [`crate::KernelErrorCondition::Generic`] on malformed `deletionVector` fields in a commit
+    ///   row, or on "cannot finish a stream that previously errored" when a terminal method is
+    ///   called after a prior `next()` returned `Err`. Rebuild to retry the latter; the former
+    ///   indicates table corruption.
     pub fn into_summary(mut self) -> KernelResult<IncrementalScanSummary> {
         if self.errored {
             return Err(KernelError::generic(
@@ -730,10 +731,10 @@ impl RowVisitor for IncrementalDedupVisitor<'_, '_> {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == NUM_GETTERS,
-            KernelError::InternalError(format!(
+            KernelError::from(KernelErrorCondition::InternalError(format!(
                 "IncrementalDedupVisitor expected {NUM_GETTERS} getters, got {}",
                 getters.len()
-            ))
+            )))
         );
 
         for i in 0..row_count {

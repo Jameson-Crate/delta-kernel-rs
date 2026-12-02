@@ -8,7 +8,7 @@ use delta_kernel::path::LogPathFileType;
 use delta_kernel::schema::schema_ref;
 use delta_kernel::transaction::UpdateTableOperation;
 use delta_kernel::transaction::create_table::create_table;
-use delta_kernel::{Engine, KernelError, Snapshot};
+use delta_kernel::{Engine, KernelErrorCondition, Snapshot};
 use delta_kernel_default_engine::DefaultEngine;
 use delta_kernel_default_engine::executor::tokio::TokioMultiThreadExecutor;
 use delta_kernel_unity_catalog::{
@@ -345,11 +345,16 @@ async fn test_catalog_response_rejects_duplicate_commit_versions(
         .build(&engine)
         .unwrap_err();
     assert!(matches!(
-        snapshot_error,
-        delta_kernel::Error::Kernel(KernelError::LogTailVersionsNotContiguous {
-            first_version: 1,
-            second_version: 1,
-        })
+        &(snapshot_error),
+        delta_kernel::Error::Kernel(
+                kernel_error
+            ) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::LogTailVersionsNotContiguous {
+                    first_version: 1,
+                    second_version: 1,
+                }
+        )
     ));
 
     let range_error = CommitRange::builder_for(table_uri.as_str(), 0)
@@ -358,7 +363,7 @@ async fn test_catalog_response_rejects_duplicate_commit_versions(
         .unwrap_err();
     assert!(matches!(
         (range_error).condition(),
-        delta_kernel::KernelErrorCondition::LogTailVersionsNotContiguous {
+        KernelErrorCondition::LogTailVersionsNotContiguous {
             first_version: 1,
             second_version: 1,
         }
@@ -391,9 +396,13 @@ async fn test_insert_without_publish_hits_limit() -> Result<(), TestError> {
         .build(&engine, committer)?
         .commit(&engine)
         .unwrap_err();
-    assert!(
-        matches!(err, delta_kernel::Error::Kernel(delta_kernel::KernelError::Generic(msg)) if msg.contains("Max unpublished commits"))
-    );
+    assert!(matches!(
+        &(err),
+        delta_kernel::Error::Kernel(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::Generic(msg) if msg.contains("Max unpublished commits")
+        )
+    ));
     Ok(())
 }
 
@@ -589,8 +598,11 @@ async fn test_publish_retries_after_partial_copy_failure() -> Result<(), TestErr
         .publish(engine.as_ref(), &uc_committer(&update_table_client))
         .unwrap_err();
     assert!(matches!(
-        error,
-        delta_kernel::Error::Kernel(KernelError::FileNotFound(_))
+        &(error),
+        delta_kernel::Error::Kernel(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::FileNotFound(_)
+        )
     ));
 
     // THEN: commit 1's published file exists, but commit 2's does not.
@@ -626,8 +638,11 @@ async fn test_cannot_checkpoint_unpublished_snapshot() -> Result<(), TestError> 
     let snapshot = commit(&snapshot, &update_table_client, &engine)?;
     let err = snapshot.checkpoint(&engine, None).unwrap_err();
     assert!(matches!(
-        err,
-        delta_kernel::Error::Kernel(delta_kernel::KernelError::UnpublishedVersion(1))
+        &(err),
+        delta_kernel::Error::Kernel(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::UnpublishedVersion(1)
+        )
     ));
     Ok(())
 }

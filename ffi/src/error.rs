@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 
 use delta_kernel::snapshot::SnapshotHintError;
-use delta_kernel::{Error, KernelError, KernelResult};
+use delta_kernel::{Error, KernelError, KernelErrorCondition, KernelResult};
 use tracing::warn;
 
 use crate::handle::Handle;
@@ -105,143 +105,97 @@ impl From<&KernelError> for FFIKernelError {
         match e.condition() {
             // NOTE: By definition, no KernelError maps to FFIError
             #[cfg(feature = "default-engine-base")]
-            delta_kernel::KernelErrorCondition::Arrow(_) => FFIKernelError::ArrowError,
-            delta_kernel::KernelErrorCondition::CheckpointWrite(_) => {
-                FFIKernelError::CheckpointWriteError
-            }
-            delta_kernel::KernelErrorCondition::EngineDataType(_) => {
-                FFIKernelError::EngineDataTypeError
-            }
-            delta_kernel::KernelErrorCondition::Extract(..) => FFIKernelError::ExtractError,
-            delta_kernel::KernelErrorCondition::Generic(_) => FFIKernelError::GenericError,
-            delta_kernel::KernelErrorCondition::GenericError { .. } => FFIKernelError::GenericError,
-            delta_kernel::KernelErrorCondition::CommitRange(_) => FFIKernelError::CommitRangeError,
-            delta_kernel::KernelErrorCondition::MaxCatalogVersion(_) => {
-                FFIKernelError::MaxCatalogVersionError
-            }
-            delta_kernel::KernelErrorCondition::LogTailVersionsNotContiguous { .. } => {
+            KernelErrorCondition::Arrow(_) => FFIKernelError::ArrowError,
+            KernelErrorCondition::CheckpointWrite(_) => FFIKernelError::CheckpointWriteError,
+            KernelErrorCondition::EngineDataType(_) => FFIKernelError::EngineDataTypeError,
+            KernelErrorCondition::Extract(..) => FFIKernelError::ExtractError,
+            KernelErrorCondition::Generic(_) => FFIKernelError::GenericError,
+            KernelErrorCondition::GenericError { .. } => FFIKernelError::GenericError,
+            KernelErrorCondition::CommitRange(_) => FFIKernelError::CommitRangeError,
+            KernelErrorCondition::MaxCatalogVersion(_) => FFIKernelError::MaxCatalogVersionError,
+            KernelErrorCondition::LogTailVersionsNotContiguous { .. } => {
                 FFIKernelError::InvalidLogSegment
             }
-            delta_kernel::KernelErrorCondition::IOError(_) => FFIKernelError::IOErrorError,
+            KernelErrorCondition::IOError(_) => FFIKernelError::IOErrorError,
             #[cfg(feature = "default-engine-base")]
-            delta_kernel::KernelErrorCondition::Parquet(_) => FFIKernelError::ParquetError,
+            KernelErrorCondition::Parquet(_) => FFIKernelError::ParquetError,
             #[cfg(feature = "default-engine-base")]
-            delta_kernel::KernelErrorCondition::ObjectStore(_) => FFIKernelError::ObjectStoreError,
+            KernelErrorCondition::ObjectStore(_) => FFIKernelError::ObjectStoreError,
             #[cfg(feature = "default-engine-base")]
-            delta_kernel::KernelErrorCondition::ObjectStorePath(_) => {
-                FFIKernelError::ObjectStorePathError
-            }
+            KernelErrorCondition::ObjectStorePath(_) => FFIKernelError::ObjectStorePathError,
             #[cfg(feature = "default-engine-base")]
-            delta_kernel::KernelErrorCondition::Reqwest(_) => FFIKernelError::ReqwestError,
-            delta_kernel::KernelErrorCondition::FileNotFound(_) => {
-                FFIKernelError::FileNotFoundError
-            }
-            delta_kernel::KernelErrorCondition::MissingColumn(_) => {
-                FFIKernelError::MissingColumnError
-            }
-            delta_kernel::KernelErrorCondition::UnexpectedColumnType(_) => {
+            KernelErrorCondition::Reqwest(_) => FFIKernelError::ReqwestError,
+            KernelErrorCondition::FileNotFound(_) => FFIKernelError::FileNotFoundError,
+            KernelErrorCondition::MissingColumn(_) => FFIKernelError::MissingColumnError,
+            KernelErrorCondition::UnexpectedColumnType(_) => {
                 FFIKernelError::UnexpectedColumnTypeError
             }
-            delta_kernel::KernelErrorCondition::MissingData(_) => FFIKernelError::MissingDataError,
-            delta_kernel::KernelErrorCondition::EmptyLog => FFIKernelError::EmptyLogError,
-            delta_kernel::KernelErrorCondition::MissingVersion(_) => {
-                FFIKernelError::MissingVersionError
-            }
-            delta_kernel::KernelErrorCondition::OriginalCommitsUnavailable { .. } => {
+            KernelErrorCondition::MissingData(_) => FFIKernelError::MissingDataError,
+            KernelErrorCondition::EmptyLog => FFIKernelError::EmptyLogError,
+            KernelErrorCondition::MissingVersion(_) => FFIKernelError::MissingVersionError,
+            KernelErrorCondition::OriginalCommitsUnavailable { .. } => {
                 FFIKernelError::OriginalCommitsUnavailable
             }
-            delta_kernel::KernelErrorCondition::StartVersionNotFound { .. } => {
+            KernelErrorCondition::StartVersionNotFound { .. } => {
                 FFIKernelError::StartVersionNotFound
             }
-            delta_kernel::KernelErrorCondition::UnpublishedVersion(_) => {
-                FFIKernelError::UnpublishedVersionError
-            }
-            delta_kernel::KernelErrorCondition::DeletionVector(_) => {
-                FFIKernelError::DeletionVectorError
-            }
-            delta_kernel::KernelErrorCondition::InvalidUrl(_) => FFIKernelError::InvalidUrlError,
-            delta_kernel::KernelErrorCondition::MalformedJson(_) => {
-                FFIKernelError::MalformedJsonError
-            }
-            delta_kernel::KernelErrorCondition::MissingMetadata => {
-                FFIKernelError::MissingMetadataError
-            }
-            delta_kernel::KernelErrorCondition::MissingProtocol => {
-                FFIKernelError::MissingProtocolError
-            }
-            delta_kernel::KernelErrorCondition::InvalidProtocol(_) => {
-                FFIKernelError::InvalidProtocolError
-            }
-            delta_kernel::KernelErrorCondition::MissingMetadataAndProtocol => {
+            KernelErrorCondition::UnpublishedVersion(_) => FFIKernelError::UnpublishedVersionError,
+            KernelErrorCondition::DeletionVector(_) => FFIKernelError::DeletionVectorError,
+            KernelErrorCondition::InvalidUrl(_) => FFIKernelError::InvalidUrlError,
+            KernelErrorCondition::MalformedJson(_) => FFIKernelError::MalformedJsonError,
+            KernelErrorCondition::MissingMetadata => FFIKernelError::MissingMetadataError,
+            KernelErrorCondition::MissingProtocol => FFIKernelError::MissingProtocolError,
+            KernelErrorCondition::InvalidProtocol(_) => FFIKernelError::InvalidProtocolError,
+            KernelErrorCondition::MissingMetadataAndProtocol => {
                 FFIKernelError::MissingMetadataAndProtocolError
             }
-            delta_kernel::KernelErrorCondition::ParseError(..) => FFIKernelError::ParseError,
-            delta_kernel::KernelErrorCondition::JoinFailure(_) => FFIKernelError::JoinFailureError,
-            delta_kernel::KernelErrorCondition::Utf8Error(_) => FFIKernelError::Utf8Error,
-            delta_kernel::KernelErrorCondition::ParseIntError(_) => FFIKernelError::ParseIntError,
-            delta_kernel::KernelErrorCondition::InvalidColumnMappingMode(_) => {
+            KernelErrorCondition::ParseError(..) => FFIKernelError::ParseError,
+            KernelErrorCondition::JoinFailure(_) => FFIKernelError::JoinFailureError,
+            KernelErrorCondition::Utf8Error(_) => FFIKernelError::Utf8Error,
+            KernelErrorCondition::ParseIntError(_) => FFIKernelError::ParseIntError,
+            KernelErrorCondition::InvalidColumnMappingMode(_) => {
                 FFIKernelError::InvalidColumnMappingModeError
             }
-            delta_kernel::KernelErrorCondition::InvalidTableLocation(_) => {
+            KernelErrorCondition::InvalidTableLocation(_) => {
                 FFIKernelError::InvalidTableLocationError
             }
-            delta_kernel::KernelErrorCondition::InvalidDecimal(_) => {
-                FFIKernelError::InvalidDecimalError
-            }
-            delta_kernel::KernelErrorCondition::InvalidInterval(_) => {
-                FFIKernelError::InvalidIntervalError
-            }
-            delta_kernel::KernelErrorCondition::UnsupportedFileUri(_) => {
-                FFIKernelError::UnsupportedFileUriError
-            }
-            delta_kernel::KernelErrorCondition::UnsupportedReferencedFilePath(_) => {
+            KernelErrorCondition::InvalidDecimal(_) => FFIKernelError::InvalidDecimalError,
+            KernelErrorCondition::InvalidInterval(_) => FFIKernelError::InvalidIntervalError,
+            KernelErrorCondition::UnsupportedFileUri(_) => FFIKernelError::UnsupportedFileUriError,
+            KernelErrorCondition::UnsupportedReferencedFilePath(_) => {
                 FFIKernelError::UnsupportedReferencedFilePathError
             }
-            delta_kernel::KernelErrorCondition::InvalidGeoParams(_) => {
-                FFIKernelError::InvalidGeoParamsError
-            }
-            delta_kernel::KernelErrorCondition::InvalidStructData(_) => {
-                FFIKernelError::InvalidStructDataError
-            }
-            delta_kernel::KernelErrorCondition::InternalError(_) => FFIKernelError::InternalError,
-            delta_kernel::KernelErrorCondition::InvalidExpressionEvaluation(_) => {
+            KernelErrorCondition::InvalidGeoParams(_) => FFIKernelError::InvalidGeoParamsError,
+            KernelErrorCondition::InvalidStructData(_) => FFIKernelError::InvalidStructDataError,
+            KernelErrorCondition::InternalError(_) => FFIKernelError::InternalError,
+            KernelErrorCondition::InvalidExpressionEvaluation(_) => {
                 FFIKernelError::InvalidExpression
             }
-            delta_kernel::KernelErrorCondition::InvalidLogPath(_) => FFIKernelError::InvalidLogPath,
-            delta_kernel::KernelErrorCondition::InvalidLogSegment(_) => {
-                FFIKernelError::InvalidLogSegment
-            }
-            delta_kernel::KernelErrorCondition::SnapshotHint(_) => {
-                FFIKernelError::InvalidSnapshotHint
-            }
-            delta_kernel::KernelErrorCondition::FileAlreadyExists(_) => {
-                FFIKernelError::FileAlreadyExists
-            }
-            delta_kernel::KernelErrorCondition::TableAlreadyExistsAtPath(_) => {
+            KernelErrorCondition::InvalidLogPath(_) => FFIKernelError::InvalidLogPath,
+            KernelErrorCondition::InvalidLogSegment(_) => FFIKernelError::InvalidLogSegment,
+            KernelErrorCondition::SnapshotHint(_) => FFIKernelError::InvalidSnapshotHint,
+            KernelErrorCondition::FileAlreadyExists(_) => FFIKernelError::FileAlreadyExists,
+            KernelErrorCondition::TableAlreadyExistsAtPath(_) => {
                 FFIKernelError::TableAlreadyExistsAtPath
             }
-            delta_kernel::KernelErrorCondition::Unsupported(_) => FFIKernelError::UnsupportedError,
-            delta_kernel::KernelErrorCondition::ParseIntervalError(_) => {
-                FFIKernelError::ParseIntervalError
-            }
-            delta_kernel::KernelErrorCondition::ChangeDataFeedUnsupported(_) => {
+            KernelErrorCondition::Unsupported(_) => FFIKernelError::UnsupportedError,
+            KernelErrorCondition::ParseIntervalError(_) => FFIKernelError::ParseIntervalError,
+            KernelErrorCondition::ChangeDataFeedUnsupported(_) => {
                 FFIKernelError::ChangeDataFeedUnsupported
             }
-            delta_kernel::KernelErrorCondition::RowTrackingChangeFeedUnsupported(_) => {
+            KernelErrorCondition::RowTrackingChangeFeedUnsupported(_) => {
                 FFIKernelError::RowTrackingChangeFeedUnsupported
             }
-            delta_kernel::KernelErrorCondition::ChangeDataFeedIncompatibleSchema(_, _) => {
+            KernelErrorCondition::ChangeDataFeedIncompatibleSchema(_, _) => {
                 FFIKernelError::ChangeDataFeedIncompatibleSchema
             }
-            delta_kernel::KernelErrorCondition::InvalidCheckpoint(_) => {
-                FFIKernelError::InvalidCheckpoint
-            }
-            delta_kernel::KernelErrorCondition::Schema(_) => FFIKernelError::SchemaError,
-            delta_kernel::KernelErrorCondition::InvalidTransactionState(_) => {
+            KernelErrorCondition::InvalidCheckpoint(_) => FFIKernelError::InvalidCheckpoint,
+            KernelErrorCondition::Schema(_) => FFIKernelError::SchemaError,
+            KernelErrorCondition::InvalidTransactionState(_) => {
                 FFIKernelError::InvalidTransactionStateError
             }
-            delta_kernel::KernelErrorCondition::LogHistory(_) => FFIKernelError::LogHistoryError,
-            delta_kernel::KernelErrorCondition::Cancelled => FFIKernelError::CancelledError,
+            KernelErrorCondition::LogHistory(_) => FFIKernelError::LogHistoryError,
+            KernelErrorCondition::Cancelled => FFIKernelError::CancelledError,
             _ => FFIKernelError::UnknownError,
         }
     }
@@ -393,64 +347,124 @@ impl From<EngineExecError> for KernelError {
         // consumed exactly once, here.
         let message = *unsafe { message.into_inner() };
         match etype {
-            FFIKernelError::CheckpointWriteError => KernelError::CheckpointWrite(message),
-            FFIKernelError::EngineDataTypeError => KernelError::EngineDataType(message),
-            FFIKernelError::GenericError => KernelError::Generic(message),
-            FFIKernelError::CommitRangeError => KernelError::CommitRange(message),
-            FFIKernelError::MaxCatalogVersionError => KernelError::MaxCatalogVersion(message),
-            FFIKernelError::InternalError => KernelError::InternalError(message),
-            FFIKernelError::FileNotFoundError => KernelError::FileNotFound(message),
-            FFIKernelError::MissingColumnError => KernelError::MissingColumn(message),
-            FFIKernelError::UnexpectedColumnTypeError => KernelError::UnexpectedColumnType(message),
-            FFIKernelError::MissingDataError => KernelError::MissingData(message),
-            FFIKernelError::DeletionVectorError => KernelError::DeletionVector(message),
-            FFIKernelError::InvalidProtocolError => KernelError::InvalidProtocol(message),
-            FFIKernelError::JoinFailureError => KernelError::JoinFailure(message),
+            FFIKernelError::CheckpointWriteError => {
+                KernelError::from(KernelErrorCondition::CheckpointWrite(message))
+            }
+            FFIKernelError::EngineDataTypeError => {
+                KernelError::from(KernelErrorCondition::EngineDataType(message))
+            }
+            FFIKernelError::GenericError => {
+                KernelError::from(KernelErrorCondition::Generic(message))
+            }
+            FFIKernelError::CommitRangeError => {
+                KernelError::from(KernelErrorCondition::CommitRange(message))
+            }
+            FFIKernelError::MaxCatalogVersionError => {
+                KernelError::from(KernelErrorCondition::MaxCatalogVersion(message))
+            }
+            FFIKernelError::InternalError => {
+                KernelError::from(KernelErrorCondition::InternalError(message))
+            }
+            FFIKernelError::FileNotFoundError => {
+                KernelError::from(KernelErrorCondition::FileNotFound(message))
+            }
+            FFIKernelError::MissingColumnError => {
+                KernelError::from(KernelErrorCondition::MissingColumn(message))
+            }
+            FFIKernelError::UnexpectedColumnTypeError => {
+                KernelError::from(KernelErrorCondition::UnexpectedColumnType(message))
+            }
+            FFIKernelError::MissingDataError => {
+                KernelError::from(KernelErrorCondition::MissingData(message))
+            }
+            FFIKernelError::DeletionVectorError => {
+                KernelError::from(KernelErrorCondition::DeletionVector(message))
+            }
+            FFIKernelError::InvalidProtocolError => {
+                KernelError::from(KernelErrorCondition::InvalidProtocol(message))
+            }
+            FFIKernelError::JoinFailureError => {
+                KernelError::from(KernelErrorCondition::JoinFailure(message))
+            }
             FFIKernelError::InvalidColumnMappingModeError => {
-                KernelError::InvalidColumnMappingMode(message)
+                KernelError::from(KernelErrorCondition::InvalidColumnMappingMode(message))
             }
-            FFIKernelError::InvalidTableLocationError => KernelError::InvalidTableLocation(message),
-            FFIKernelError::InvalidDecimalError => KernelError::InvalidDecimal(message),
-            FFIKernelError::InvalidIntervalError => KernelError::InvalidInterval(message),
-            FFIKernelError::UnsupportedFileUriError => KernelError::UnsupportedFileUri(message),
+            FFIKernelError::InvalidTableLocationError => {
+                KernelError::from(KernelErrorCondition::InvalidTableLocation(message))
+            }
+            FFIKernelError::InvalidDecimalError => {
+                KernelError::from(KernelErrorCondition::InvalidDecimal(message))
+            }
+            FFIKernelError::InvalidIntervalError => {
+                KernelError::from(KernelErrorCondition::InvalidInterval(message))
+            }
+            FFIKernelError::UnsupportedFileUriError => {
+                KernelError::from(KernelErrorCondition::UnsupportedFileUri(message))
+            }
             FFIKernelError::UnsupportedReferencedFilePathError => {
-                KernelError::UnsupportedReferencedFilePath(message)
+                KernelError::from(KernelErrorCondition::UnsupportedReferencedFilePath(message))
             }
-            FFIKernelError::InvalidGeoParamsError => KernelError::InvalidGeoParams(message),
-            FFIKernelError::InvalidStructDataError => KernelError::InvalidStructData(message),
-            FFIKernelError::InvalidExpression => KernelError::InvalidExpressionEvaluation(message),
-            FFIKernelError::InvalidLogPath => KernelError::InvalidLogPath(message),
-            FFIKernelError::InvalidLogSegment => KernelError::InvalidLogSegment(message),
+            FFIKernelError::InvalidGeoParamsError => {
+                KernelError::from(KernelErrorCondition::InvalidGeoParams(message))
+            }
+            FFIKernelError::InvalidStructDataError => {
+                KernelError::from(KernelErrorCondition::InvalidStructData(message))
+            }
+            FFIKernelError::InvalidExpression => {
+                KernelError::from(KernelErrorCondition::InvalidExpressionEvaluation(message))
+            }
+            FFIKernelError::InvalidLogPath => {
+                KernelError::from(KernelErrorCondition::InvalidLogPath(message))
+            }
+            FFIKernelError::InvalidLogSegment => {
+                KernelError::from(KernelErrorCondition::InvalidLogSegment(message))
+            }
             FFIKernelError::InvalidSnapshotHint => SnapshotHintError::Connector {
                 message,
                 source: None,
             }
             .into(),
-            FFIKernelError::FileAlreadyExists => KernelError::FileAlreadyExists(message),
+            FFIKernelError::FileAlreadyExists => {
+                KernelError::from(KernelErrorCondition::FileAlreadyExists(message))
+            }
             FFIKernelError::TableAlreadyExistsAtPath => {
-                KernelError::TableAlreadyExistsAtPath(message)
+                KernelError::from(KernelErrorCondition::TableAlreadyExistsAtPath(message))
             }
-            FFIKernelError::UnsupportedError => KernelError::Unsupported(message),
-            FFIKernelError::InvalidCheckpoint => KernelError::InvalidCheckpoint(message),
-            FFIKernelError::SchemaError => KernelError::Schema(message),
+            FFIKernelError::UnsupportedError => {
+                KernelError::from(KernelErrorCondition::Unsupported(message))
+            }
+            FFIKernelError::InvalidCheckpoint => {
+                KernelError::from(KernelErrorCondition::InvalidCheckpoint(message))
+            }
+            FFIKernelError::SchemaError => KernelError::from(KernelErrorCondition::Schema(message)),
             FFIKernelError::InvalidTransactionStateError => {
-                KernelError::InvalidTransactionState(message)
+                KernelError::from(KernelErrorCondition::InvalidTransactionState(message))
             }
-            code @ FFIKernelError::EmptyLogError => {
-                messageless_error(code, message, KernelError::EmptyLog)
-            }
-            code @ FFIKernelError::MissingMetadataError => {
-                messageless_error(code, message, KernelError::MissingMetadata)
-            }
-            code @ FFIKernelError::MissingProtocolError => {
-                messageless_error(code, message, KernelError::MissingProtocol)
-            }
-            code @ FFIKernelError::MissingMetadataAndProtocolError => {
-                messageless_error(code, message, KernelError::MissingMetadataAndProtocol)
-            }
-            code @ FFIKernelError::CancelledError => {
-                messageless_error(code, message, KernelError::Cancelled)
-            }
+            code @ FFIKernelError::EmptyLogError => messageless_error(
+                code,
+                message,
+                KernelError::from(KernelErrorCondition::EmptyLog),
+            ),
+            code @ FFIKernelError::MissingMetadataError => messageless_error(
+                code,
+                message,
+                KernelError::from(KernelErrorCondition::MissingMetadata),
+            ),
+            code @ FFIKernelError::MissingProtocolError => messageless_error(
+                code,
+                message,
+                KernelError::from(KernelErrorCondition::MissingProtocol),
+            ),
+            code @ FFIKernelError::MissingMetadataAndProtocolError => messageless_error(
+                code,
+                message,
+                KernelError::from(KernelErrorCondition::MissingMetadataAndProtocol),
+            ),
+            code @ FFIKernelError::CancelledError => messageless_error(
+                code,
+                message,
+                KernelError::from(KernelErrorCondition::Cancelled),
+            ),
 
             // These codes have no well-defined equivalent (e.g they wrap a foreign error type,
             // carry a non-string payload, etc), so just map them to a generic error and
@@ -489,6 +503,8 @@ impl From<EngineExecError> for KernelError {
 
 #[cfg(test)]
 mod error_code_tests {
+    use delta_kernel::KernelErrorCondition;
+
     use super::*;
 
     fn exec_error(etype: FFIKernelError, message: &str) -> EngineExecError {
@@ -499,7 +515,9 @@ mod error_code_tests {
     #[test]
     fn row_tracking_change_feed_error_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::RowTrackingChangeFeedUnsupported(7)),
+            FFIKernelError::from(KernelError::from(
+                KernelErrorCondition::RowTrackingChangeFeedUnsupported(7)
+            )),
             FFIKernelError::RowTrackingChangeFeedUnsupported
         );
         assert_eq!(FFIKernelError::RowTrackingChangeFeedUnsupported as i32, 44);
@@ -507,7 +525,9 @@ mod error_code_tests {
 
     #[test]
     fn commit_range_error_has_stable_ffi_mapping() {
-        let error = KernelError::CommitRange("invalid builder mode".to_string());
+        let error = KernelError::from(KernelErrorCondition::CommitRange(
+            "invalid builder mode".to_string(),
+        ));
         assert_eq!(
             error.to_string(),
             "Commit range error: invalid builder mode"
@@ -522,24 +542,25 @@ mod error_code_tests {
             exec_error(FFIKernelError::CommitRangeError, "invalid builder mode").into();
         assert!(matches!(
             (error).condition(),
-            delta_kernel::KernelErrorCondition::CommitRange(message) if message == "invalid builder mode"
+            KernelErrorCondition::CommitRange(message) if message == "invalid builder mode"
         ));
     }
 
     #[test]
     fn log_segment_errors_have_stable_ffi_mappings() {
         // Given a missing-original-commit error with an inclusive version range.
-        let originals_unavailable = KernelError::OriginalCommitsUnavailable {
-            start_version: 5,
-            end_version: 7,
-        };
+        let originals_unavailable =
+            KernelError::from(KernelErrorCondition::OriginalCommitsUnavailable {
+                start_version: 5,
+                end_version: 7,
+            });
         // When mapped to FFI, then its enum variant and numeric code remain stable.
         assert_eq!(
             FFIKernelError::from(originals_unavailable),
             FFIKernelError::OriginalCommitsUnavailable
         );
         assert_eq!(FFIKernelError::OriginalCommitsUnavailable as i32, 59);
-        let missing_version = KernelError::MissingVersion(7);
+        let missing_version = KernelError::from(KernelErrorCondition::MissingVersion(7));
         assert_eq!(
             missing_version.to_string(),
             "Table version 7 is missing or unavailable for this log operation."
@@ -549,32 +570,38 @@ mod error_code_tests {
             FFIKernelError::MissingVersionError
         );
         assert_eq!(
-            FFIKernelError::from(KernelError::EmptyLog),
+            FFIKernelError::from(KernelError::from(KernelErrorCondition::EmptyLog)),
             FFIKernelError::EmptyLogError
         );
         assert_eq!(
-            FFIKernelError::from(KernelError::UnpublishedVersion(7)),
+            FFIKernelError::from(KernelError::from(KernelErrorCondition::UnpublishedVersion(
+                7
+            ))),
             FFIKernelError::UnpublishedVersionError
         );
         assert_eq!(
-            FFIKernelError::from(KernelError::InvalidLogSegment("invalid".to_string())),
+            FFIKernelError::from(KernelError::from(KernelErrorCondition::InvalidLogSegment(
+                "invalid".to_string()
+            ))),
             FFIKernelError::InvalidLogSegment
         );
         assert_eq!(
-            FFIKernelError::from(KernelError::LogTailVersionsNotContiguous {
-                first_version: 1,
-                second_version: 3,
-            }),
+            FFIKernelError::from(KernelError::from(
+                KernelErrorCondition::LogTailVersionsNotContiguous {
+                    first_version: 1,
+                    second_version: 3,
+                }
+            )),
             FFIKernelError::InvalidLogSegment
         );
         assert_eq!(FFIKernelError::InvalidLogSegment as i32, 47);
         assert_eq!(FFIKernelError::UnpublishedVersionError as i32, 48);
         assert_eq!(FFIKernelError::EmptyLogError as i32, 49);
 
-        let start_not_found = KernelError::StartVersionNotFound {
+        let start_not_found = KernelError::from(KernelErrorCondition::StartVersionNotFound {
             requested: 5,
             earliest: 12,
-        };
+        });
         assert_eq!(
             start_not_found.to_string(),
             "Start version 5 is not available; earliest available version is 12."
@@ -592,15 +619,14 @@ mod error_code_tests {
             exec_error(FFIKernelError::MissingVersionError, "7").into();
         assert!(matches!(
             (missing_version).condition(),
-            delta_kernel::KernelErrorCondition::Generic(message)
-                if message == "engine execution error (MissingVersionError): 7"
+            KernelErrorCondition::Generic(message) if message == "engine execution error (MissingVersionError): 7"
         ));
 
         let empty_log: KernelError = exec_error(FFIKernelError::EmptyLogError, "").into();
         assert_eq!(empty_log.to_string(), "No table version found.");
         assert!(matches!(
             (empty_log).condition(),
-            delta_kernel::KernelErrorCondition::EmptyLog
+            KernelErrorCondition::EmptyLog
         ));
     }
 
@@ -619,36 +645,42 @@ mod error_code_tests {
     #[test]
     fn invalid_geo_params_error_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::InvalidGeoParams("invalid".to_string())),
+            FFIKernelError::from(KernelError::from(KernelErrorCondition::InvalidGeoParams(
+                "invalid".to_string()
+            ))),
             FFIKernelError::InvalidGeoParamsError
         );
         assert_eq!(FFIKernelError::InvalidGeoParamsError as i32, 52);
 
         let err: KernelError = exec_error(FFIKernelError::InvalidGeoParamsError, "invalid").into();
-        assert!(
-            matches!((err).condition(), delta_kernel::KernelErrorCondition::InvalidGeoParams(message) if message == "invalid")
-        );
+        assert!(matches!(
+            (err).condition(),
+            KernelErrorCondition::InvalidGeoParams(message) if message == "invalid"
+        ));
     }
 
     #[test]
     fn max_catalog_version_error_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::MaxCatalogVersion("invalid".to_string())),
+            FFIKernelError::from(KernelError::from(KernelErrorCondition::MaxCatalogVersion(
+                "invalid".to_string()
+            ))),
             FFIKernelError::MaxCatalogVersionError
         );
         assert_eq!(FFIKernelError::MaxCatalogVersionError as i32, 53);
 
         let err: KernelError = exec_error(FFIKernelError::MaxCatalogVersionError, "invalid").into();
-        assert!(
-            matches!((err).condition(), delta_kernel::KernelErrorCondition::MaxCatalogVersion(message) if message == "invalid")
-        );
+        assert!(matches!(
+            (err).condition(),
+            KernelErrorCondition::MaxCatalogVersion(message) if message == "invalid"
+        ));
     }
 
     #[test]
     fn table_already_exists_at_path_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::TableAlreadyExistsAtPath(
-                "memory:///table".to_string()
+            FFIKernelError::from(KernelError::from(
+                KernelErrorCondition::TableAlreadyExistsAtPath("memory:///table".to_string())
             )),
             FFIKernelError::TableAlreadyExistsAtPath
         );
@@ -658,30 +690,33 @@ mod error_code_tests {
             exec_error(FFIKernelError::TableAlreadyExistsAtPath, "memory:///table").into();
         assert!(matches!(
             (err).condition(),
-            delta_kernel::KernelErrorCondition::TableAlreadyExistsAtPath(path) if path == "memory:///table"
+            KernelErrorCondition::TableAlreadyExistsAtPath(path) if path == "memory:///table"
         ));
     }
 
     #[test]
     fn unsupported_file_uri_error_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::UnsupportedFileUri("invalid".to_string())),
+            FFIKernelError::from(KernelError::from(KernelErrorCondition::UnsupportedFileUri(
+                "invalid".to_string()
+            ))),
             FFIKernelError::UnsupportedFileUriError
         );
         assert_eq!(FFIKernelError::UnsupportedFileUriError as i32, 57);
 
         let err: KernelError =
             exec_error(FFIKernelError::UnsupportedFileUriError, "invalid").into();
-        assert!(
-            matches!((err).condition(), delta_kernel::KernelErrorCondition::UnsupportedFileUri(message) if message == "invalid")
-        );
+        assert!(matches!(
+            (err).condition(),
+            KernelErrorCondition::UnsupportedFileUri(message) if message == "invalid"
+        ));
     }
 
     #[test]
     fn unsupported_referenced_file_path_error_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::UnsupportedReferencedFilePath(
-                "invalid".to_string()
+            FFIKernelError::from(KernelError::from(
+                KernelErrorCondition::UnsupportedReferencedFilePath("invalid".to_string())
             )),
             FFIKernelError::UnsupportedReferencedFilePathError
         );
@@ -695,23 +730,27 @@ mod error_code_tests {
             "invalid",
         )
         .into();
-        assert!(
-            matches!((err).condition(), delta_kernel::KernelErrorCondition::UnsupportedReferencedFilePath(message) if message == "invalid")
-        );
+        assert!(matches!(
+            (err).condition(),
+            KernelErrorCondition::UnsupportedReferencedFilePath(message) if message == "invalid"
+        ));
     }
 
     #[test]
     fn invalid_interval_error_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::InvalidInterval("invalid".to_string())),
+            FFIKernelError::from(KernelError::from(KernelErrorCondition::InvalidInterval(
+                "invalid".to_string()
+            ))),
             FFIKernelError::InvalidIntervalError
         );
         assert_eq!(FFIKernelError::InvalidIntervalError as i32, 56);
 
         let err: KernelError = exec_error(FFIKernelError::InvalidIntervalError, "invalid").into();
-        assert!(
-            matches!((err).condition(), delta_kernel::KernelErrorCondition::InvalidInterval(message) if message == "invalid")
-        );
+        assert!(matches!(
+            (err).condition(),
+            KernelErrorCondition::InvalidInterval(message) if message == "invalid"
+        ));
     }
 }
 
