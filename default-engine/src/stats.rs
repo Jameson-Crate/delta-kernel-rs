@@ -2707,7 +2707,10 @@ mod tests {
             variant = source;
         }
         assert!(
-            matches!(variant, KernelError::InternalError(_)),
+            matches!(
+                (variant).condition(),
+                delta_kernel::KernelErrorCondition::InternalError(_)
+            ),
             "expected an internal error, got: {err}"
         );
         assert!(
@@ -2856,7 +2859,10 @@ mod tests {
             .merge(&second)
             .expect_err("a batch whose schema differs must be rejected");
         assert!(
-            matches!(err, KernelError::Schema(_)),
+            matches!(
+                (err).condition(),
+                delta_kernel::KernelErrorCondition::Schema(_)
+            ),
             "expected a schema error, got: {err}"
         );
         // A failed merge is terminal, so the first row group can never be published on its own.
@@ -2866,7 +2872,7 @@ mod tests {
             .expect_err("an accumulator that failed a merge must not publish statistics");
         // Its own variant, so callers can match the failure without matching on the message.
         assert!(
-            matches!(&err, KernelError::StatsValidation(msg) if msg == FAILED),
+            matches!((&err).condition(), delta_kernel::KernelErrorCondition::StatsValidation(msg) if msg == FAILED),
             "expected a stats validation error, got: {err}"
         );
     }
@@ -2898,7 +2904,10 @@ mod tests {
             .merge(&renamed)
             .expect_err("a batch deriving a different stats shape must be rejected");
         assert!(
-            matches!(err, KernelError::Schema(_)),
+            matches!(
+                (err).condition(),
+                delta_kernel::KernelErrorCondition::Schema(_)
+            ),
             "expected a schema error, got: {err}"
         );
         assert_result_error_with_message(acc.finish(), FAILED);

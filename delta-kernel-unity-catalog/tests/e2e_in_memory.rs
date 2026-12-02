@@ -357,8 +357,8 @@ async fn test_catalog_response_rejects_duplicate_commit_versions(
         .build(&engine)
         .unwrap_err();
     assert!(matches!(
-        range_error,
-        KernelError::LogTailVersionsNotContiguous {
+        (range_error).condition(),
+        delta_kernel::KernelErrorCondition::LogTailVersionsNotContiguous {
             first_version: 1,
             second_version: 1,
         }

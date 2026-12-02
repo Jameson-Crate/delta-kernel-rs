@@ -520,7 +520,7 @@ mod tests {
             .unwrap_err();
 
         assert!(
-            matches!(&error, KernelError::InvalidTableLocation(message)
+            matches!((&error).condition(), delta_kernel::KernelErrorCondition::InvalidTableLocation(message)
                 if message == "Invalid listing URL: mailto:table/"),
             "unexpected error: {error:?}"
         );
