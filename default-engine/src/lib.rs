@@ -19,7 +19,7 @@ use delta_kernel::schema::Schema;
 use delta_kernel::transaction::BoundWriteContext;
 use delta_kernel::{
     CancellationTokenRef, Engine, EngineData, EvaluationHandler, JsonHandler, KernelError,
-    KernelErrorCondition, KernelResult, KernelResultIterator, ParquetHandler, StorageHandler,
+    KernelResult, KernelResultIterator, ParquetHandler, StorageHandler,
 };
 use futures::future::{self, Either};
 use futures::stream::{BoxStream, StreamExt as _};
@@ -75,7 +75,7 @@ pub(crate) fn stream_future_to_cancellable_iter<U: Send + 'static, E: executor::
     let stream = match block_on_or_cancelled(&task_executor, token.clone(), stream_future) {
         Some(result) => result?,
         None => {
-            return Err(KernelError::from(KernelErrorCondition::Cancelled));
+            return Err(KernelError::cancelled());
         }
     };
     Ok(Box::new(CancellableStreamIterator {
@@ -159,7 +159,7 @@ impl<U: Send + 'static, E: executor::TaskExecutor> Iterator for CancellableStrea
             }
             // Cancelled: `stream` was moved into the (now-dropped) future, releasing buffered
             // work. Emit one terminal error; the taken `self.stream` stays `None`, fusing us.
-            None => Some(Err(KernelError::from(KernelErrorCondition::Cancelled))),
+            None => Some(Err(KernelError::cancelled())),
         }
     }
 }

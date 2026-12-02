@@ -34,8 +34,8 @@ use delta_kernel::schema::{SchemaRef, StructType};
 use delta_kernel::transaction::BoundWriteContext;
 use delta_kernel::{
     CancellationTokenRef, EngineData, FileDataReadResultIterator, FileMeta, FileSize,
-    FoldWithOption as _, KernelError, KernelErrorCondition, KernelResult, KernelResultIterator,
-    ParquetFooter, ParquetHandler, PredicateRef,
+    FoldWithOption as _, KernelError, KernelResult, KernelResultIterator, ParquetFooter,
+    ParquetHandler, PredicateRef,
 };
 use futures::stream::{self, BoxStream};
 use futures::{StreamExt, TryStreamExt};
@@ -444,7 +444,7 @@ impl<E: TaskExecutor> ParquetHandler for DefaultParquetHandler<E> {
         // Race the footer read against cancellation so a cancelled request stops promptly.
         match cancellation_token {
             Some(token) => super::block_on_or_cancelled(&self.task_executor, token, footer_future)
-                .unwrap_or(Err(KernelError::from(KernelErrorCondition::Cancelled))),
+                .unwrap_or(Err(KernelError::cancelled())),
             None => self.task_executor.block_on(footer_future),
         }
     }

@@ -139,7 +139,7 @@ mod tests {
     };
     use delta_kernel::table_features::TableFeature;
     use delta_kernel::transaction::create_table::create_table;
-    use delta_kernel::{KernelError, KernelErrorCondition, KernelResult, Snapshot};
+    use delta_kernel::{KernelError, KernelResult, Snapshot};
     use delta_kernel_ffi::delta_types::{
         FfiColumnNameArray, FfiNullableStringMap, FfiNullableStringMapEntry, FfiStringArray,
         FfiStringMap, FfiStringMapEntry,
@@ -197,8 +197,8 @@ mod tests {
             _actions: Box<dyn delta_kernel::KernelResultIterator<FilteredEngineData> + '_>,
             _commit_metadata: delta_kernel::committer::CommitMetadata,
         ) -> KernelResult<delta_kernel::committer::CommitResponse> {
-            Err(KernelError::from(KernelErrorCondition::IOError(
-                std::io::Error::other("simulated IO error"),
+            Err(KernelError::from(std::io::Error::other(
+                "simulated IO error",
             )))
         }
 

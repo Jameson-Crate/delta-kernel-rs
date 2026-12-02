@@ -21,7 +21,7 @@ use delta_kernel::object_store::{
 use delta_kernel::schema::SchemaRef;
 use delta_kernel::{
     CancellationTokenRef, EngineData, FileDataReadResultIterator, FileMeta, FileSize, JsonHandler,
-    KernelError, KernelErrorCondition, KernelResult, KernelResultIterator, PredicateRef,
+    KernelError, KernelResult, KernelResultIterator, PredicateRef,
 };
 use futures::stream::{self, BoxStream};
 use futures::{StreamExt, TryStreamExt, ready};
@@ -145,9 +145,7 @@ async fn write_json_file_impl(
     let path = Path::from_url_path(path.path())?;
     let result = store.put_opts(&path, buffer.into(), put_mode.into()).await;
     result.map_err(|e| match e {
-        object_store::Error::AlreadyExists { .. } => {
-            KernelError::from(KernelErrorCondition::FileAlreadyExists(path.to_string()))
-        }
+        object_store::Error::AlreadyExists { .. } => KernelError::file_already_exists(path),
         e => e.into(),
     })?;
     Ok(size)

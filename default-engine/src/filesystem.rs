@@ -4,8 +4,8 @@ use bytes::Bytes;
 use delta_kernel::object_store::path::Path;
 use delta_kernel::object_store::{self, DynObjectStore, ObjectStoreExt as _, PutMode};
 use delta_kernel::{
-    CancellationTokenRef, FileMeta, FileSlice, KernelError, KernelErrorCondition, KernelResult,
-    KernelResultIterator, StorageHandler, keep_listing,
+    CancellationTokenRef, FileMeta, FileSlice, KernelError, KernelResult, KernelResultIterator,
+    StorageHandler, keep_listing,
 };
 use futures::future::ready;
 use futures::stream::{self, BoxStream, StreamExt, TryStreamExt};
@@ -77,9 +77,9 @@ async fn list_from_impl(
     } else {
         let mut parts = offset.parts().collect_vec();
         if parts.pop().is_none() {
-            return Err(KernelError::from(KernelErrorCondition::Generic(format!(
+            return Err(KernelError::generic(format!(
                 "Offset path must not be a root directory. Got: '{path}'",
-            ))));
+            )));
         }
         Path::from_iter(parts)
     };
@@ -95,9 +95,7 @@ async fn list_from_impl(
             location
                 .path_segments_mut()
                 .map_err(|()| {
-                    KernelError::from(KernelErrorCondition::InvalidTableLocation(format!(
-                        "Invalid listing URL: {path}"
-                    )))
+                    KernelError::invalid_table_location(format!("Invalid listing URL: {path}"))
                 })?
                 .clear()
                 .extend(meta.location.parts());
@@ -136,14 +134,10 @@ async fn read_files_impl(
             // already escaped path segments do not get escaped again.
             let path = if url.scheme() == "file" {
                 let file_path = url.to_file_path().map_err(|_| {
-                    KernelError::from(KernelErrorCondition::InvalidTableLocation(format!(
-                        "Invalid file URL: {url}"
-                    )))
+                    KernelError::invalid_table_location(format!("Invalid file URL: {url}"))
                 })?;
                 Path::from_absolute_path(file_path).map_err(|e| {
-                    KernelError::from(KernelErrorCondition::InvalidTableLocation(format!(
-                        "Invalid file path: {e}"
-                    )))
+                    KernelError::invalid_table_location(format!("Invalid file path: {e}"))
                 })?
             } else {
                 Path::from_url_path(url.path())?
@@ -180,7 +174,7 @@ async fn copy_atomic_impl(
         .await
         .map_err(|e| match e {
             object_store::Error::AlreadyExists { .. } => {
-                KernelError::from(KernelErrorCondition::FileAlreadyExists(dest_path.into()))
+                KernelError::file_already_exists(dest_path)
             }
             e => e.into(),
         })?;
@@ -201,9 +195,7 @@ async fn put_impl(
     };
     let result = store.put_opts(&path, data.into(), put_mode.into()).await;
     result.map_err(|e| match e {
-        object_store::Error::AlreadyExists { .. } => {
-            KernelError::from(KernelErrorCondition::FileAlreadyExists(path.into()))
-        }
+        object_store::Error::AlreadyExists { .. } => KernelError::file_already_exists(path),
         e => e.into(),
     })?;
     Ok(())

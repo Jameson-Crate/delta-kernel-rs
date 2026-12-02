@@ -347,124 +347,68 @@ impl From<EngineExecError> for KernelError {
         // consumed exactly once, here.
         let message = *unsafe { message.into_inner() };
         match etype {
-            FFIKernelError::CheckpointWriteError => {
-                KernelError::from(KernelErrorCondition::CheckpointWrite(message))
-            }
-            FFIKernelError::EngineDataTypeError => {
-                KernelError::from(KernelErrorCondition::EngineDataType(message))
-            }
-            FFIKernelError::GenericError => {
-                KernelError::from(KernelErrorCondition::Generic(message))
-            }
-            FFIKernelError::CommitRangeError => {
-                KernelError::from(KernelErrorCondition::CommitRange(message))
-            }
-            FFIKernelError::MaxCatalogVersionError => {
-                KernelError::from(KernelErrorCondition::MaxCatalogVersion(message))
-            }
-            FFIKernelError::InternalError => {
-                KernelError::from(KernelErrorCondition::InternalError(message))
-            }
-            FFIKernelError::FileNotFoundError => {
-                KernelError::from(KernelErrorCondition::FileNotFound(message))
-            }
-            FFIKernelError::MissingColumnError => {
-                KernelError::from(KernelErrorCondition::MissingColumn(message))
-            }
+            FFIKernelError::CheckpointWriteError => KernelError::checkpoint_write(message),
+            FFIKernelError::EngineDataTypeError => KernelError::engine_data_type(message),
+            FFIKernelError::GenericError => KernelError::generic(message),
+            FFIKernelError::CommitRangeError => KernelError::commit_range(message),
+            FFIKernelError::MaxCatalogVersionError => KernelError::max_catalog_version(message),
+            FFIKernelError::InternalError => KernelError::internal_error(message),
+            FFIKernelError::FileNotFoundError => KernelError::file_not_found(message),
+            FFIKernelError::MissingColumnError => KernelError::missing_column(message),
             FFIKernelError::UnexpectedColumnTypeError => {
-                KernelError::from(KernelErrorCondition::UnexpectedColumnType(message))
+                KernelError::unexpected_column_type(message)
             }
-            FFIKernelError::MissingDataError => {
-                KernelError::from(KernelErrorCondition::MissingData(message))
-            }
-            FFIKernelError::DeletionVectorError => {
-                KernelError::from(KernelErrorCondition::DeletionVector(message))
-            }
-            FFIKernelError::InvalidProtocolError => {
-                KernelError::from(KernelErrorCondition::InvalidProtocol(message))
-            }
-            FFIKernelError::JoinFailureError => {
-                KernelError::from(KernelErrorCondition::JoinFailure(message))
-            }
+            FFIKernelError::MissingDataError => KernelError::missing_data(message),
+            FFIKernelError::DeletionVectorError => KernelError::deletion_vector(message),
+            FFIKernelError::InvalidProtocolError => KernelError::invalid_protocol(message),
+            FFIKernelError::JoinFailureError => KernelError::join_failure(message),
             FFIKernelError::InvalidColumnMappingModeError => {
-                KernelError::from(KernelErrorCondition::InvalidColumnMappingMode(message))
+                KernelError::invalid_column_mapping_mode(message)
             }
             FFIKernelError::InvalidTableLocationError => {
-                KernelError::from(KernelErrorCondition::InvalidTableLocation(message))
+                KernelError::invalid_table_location(message)
             }
-            FFIKernelError::InvalidDecimalError => {
-                KernelError::from(KernelErrorCondition::InvalidDecimal(message))
-            }
-            FFIKernelError::InvalidIntervalError => {
-                KernelError::from(KernelErrorCondition::InvalidInterval(message))
-            }
-            FFIKernelError::UnsupportedFileUriError => {
-                KernelError::from(KernelErrorCondition::UnsupportedFileUri(message))
-            }
+            FFIKernelError::InvalidDecimalError => KernelError::invalid_decimal(message),
+            FFIKernelError::InvalidIntervalError => KernelError::invalid_interval(message),
+            FFIKernelError::UnsupportedFileUriError => KernelError::unsupported_file_uri(message),
             FFIKernelError::UnsupportedReferencedFilePathError => {
-                KernelError::from(KernelErrorCondition::UnsupportedReferencedFilePath(message))
+                KernelError::unsupported_referenced_file_path(message)
             }
-            FFIKernelError::InvalidGeoParamsError => {
-                KernelError::from(KernelErrorCondition::InvalidGeoParams(message))
-            }
-            FFIKernelError::InvalidStructDataError => {
-                KernelError::from(KernelErrorCondition::InvalidStructData(message))
-            }
-            FFIKernelError::InvalidExpression => {
-                KernelError::from(KernelErrorCondition::InvalidExpressionEvaluation(message))
-            }
-            FFIKernelError::InvalidLogPath => {
-                KernelError::from(KernelErrorCondition::InvalidLogPath(message))
-            }
-            FFIKernelError::InvalidLogSegment => {
-                KernelError::from(KernelErrorCondition::InvalidLogSegment(message))
-            }
+            FFIKernelError::InvalidGeoParamsError => KernelError::invalid_geo_params(message),
+            FFIKernelError::InvalidStructDataError => KernelError::invalid_struct_data(message),
+            FFIKernelError::InvalidExpression => KernelError::invalid_expression(message),
+            FFIKernelError::InvalidLogPath => KernelError::invalid_log_path(message),
+            FFIKernelError::InvalidLogSegment => KernelError::invalid_log_segment(message),
             FFIKernelError::InvalidSnapshotHint => SnapshotHintError::Connector {
                 message,
                 source: None,
             }
             .into(),
-            FFIKernelError::FileAlreadyExists => {
-                KernelError::from(KernelErrorCondition::FileAlreadyExists(message))
-            }
+            FFIKernelError::FileAlreadyExists => KernelError::file_already_exists(message),
             FFIKernelError::TableAlreadyExistsAtPath => {
-                KernelError::from(KernelErrorCondition::TableAlreadyExistsAtPath(message))
+                KernelError::table_already_exists_at_path(message)
             }
-            FFIKernelError::UnsupportedError => {
-                KernelError::from(KernelErrorCondition::Unsupported(message))
-            }
-            FFIKernelError::InvalidCheckpoint => {
-                KernelError::from(KernelErrorCondition::InvalidCheckpoint(message))
-            }
-            FFIKernelError::SchemaError => KernelError::from(KernelErrorCondition::Schema(message)),
+            FFIKernelError::UnsupportedError => KernelError::unsupported(message),
+            FFIKernelError::InvalidCheckpoint => KernelError::invalid_checkpoint(message),
+            FFIKernelError::SchemaError => KernelError::schema(message),
             FFIKernelError::InvalidTransactionStateError => {
-                KernelError::from(KernelErrorCondition::InvalidTransactionState(message))
+                KernelError::invalid_transaction_state(message)
             }
-            code @ FFIKernelError::EmptyLogError => messageless_error(
-                code,
-                message,
-                KernelError::from(KernelErrorCondition::EmptyLog),
-            ),
-            code @ FFIKernelError::MissingMetadataError => messageless_error(
-                code,
-                message,
-                KernelError::from(KernelErrorCondition::MissingMetadata),
-            ),
-            code @ FFIKernelError::MissingProtocolError => messageless_error(
-                code,
-                message,
-                KernelError::from(KernelErrorCondition::MissingProtocol),
-            ),
-            code @ FFIKernelError::MissingMetadataAndProtocolError => messageless_error(
-                code,
-                message,
-                KernelError::from(KernelErrorCondition::MissingMetadataAndProtocol),
-            ),
-            code @ FFIKernelError::CancelledError => messageless_error(
-                code,
-                message,
-                KernelError::from(KernelErrorCondition::Cancelled),
-            ),
+            code @ FFIKernelError::EmptyLogError => {
+                messageless_error(code, message, KernelError::empty_log())
+            }
+            code @ FFIKernelError::MissingMetadataError => {
+                messageless_error(code, message, KernelError::missing_metadata())
+            }
+            code @ FFIKernelError::MissingProtocolError => {
+                messageless_error(code, message, KernelError::missing_protocol())
+            }
+            code @ FFIKernelError::MissingMetadataAndProtocolError => {
+                messageless_error(code, message, KernelError::missing_metadata_and_protocol())
+            }
+            code @ FFIKernelError::CancelledError => {
+                messageless_error(code, message, KernelError::cancelled())
+            }
 
             // These codes have no well-defined equivalent (e.g they wrap a foreign error type,
             // carry a non-string payload, etc), so just map them to a generic error and
@@ -515,9 +459,7 @@ mod error_code_tests {
     #[test]
     fn row_tracking_change_feed_error_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::from(
-                KernelErrorCondition::RowTrackingChangeFeedUnsupported(7)
-            )),
+            FFIKernelError::from(KernelError::row_tracking_change_feed_unsupported(7u64)),
             FFIKernelError::RowTrackingChangeFeedUnsupported
         );
         assert_eq!(FFIKernelError::RowTrackingChangeFeedUnsupported as i32, 44);
@@ -525,9 +467,7 @@ mod error_code_tests {
 
     #[test]
     fn commit_range_error_has_stable_ffi_mapping() {
-        let error = KernelError::from(KernelErrorCondition::CommitRange(
-            "invalid builder mode".to_string(),
-        ));
+        let error = KernelError::commit_range("invalid builder mode");
         assert_eq!(
             error.to_string(),
             "Commit range error: invalid builder mode"
@@ -549,18 +489,14 @@ mod error_code_tests {
     #[test]
     fn log_segment_errors_have_stable_ffi_mappings() {
         // Given a missing-original-commit error with an inclusive version range.
-        let originals_unavailable =
-            KernelError::from(KernelErrorCondition::OriginalCommitsUnavailable {
-                start_version: 5,
-                end_version: 7,
-            });
+        let originals_unavailable = KernelError::original_commits_unavailable(5, 7);
         // When mapped to FFI, then its enum variant and numeric code remain stable.
         assert_eq!(
             FFIKernelError::from(originals_unavailable),
             FFIKernelError::OriginalCommitsUnavailable
         );
         assert_eq!(FFIKernelError::OriginalCommitsUnavailable as i32, 59);
-        let missing_version = KernelError::from(KernelErrorCondition::MissingVersion(7));
+        let missing_version = KernelError::missing_version(7);
         assert_eq!(
             missing_version.to_string(),
             "Table version 7 is missing or unavailable for this log operation."
@@ -570,38 +506,26 @@ mod error_code_tests {
             FFIKernelError::MissingVersionError
         );
         assert_eq!(
-            FFIKernelError::from(KernelError::from(KernelErrorCondition::EmptyLog)),
+            FFIKernelError::from(KernelError::empty_log()),
             FFIKernelError::EmptyLogError
         );
         assert_eq!(
-            FFIKernelError::from(KernelError::from(KernelErrorCondition::UnpublishedVersion(
-                7
-            ))),
+            FFIKernelError::from(KernelError::unpublished_version(7)),
             FFIKernelError::UnpublishedVersionError
         );
         assert_eq!(
-            FFIKernelError::from(KernelError::from(KernelErrorCondition::InvalidLogSegment(
-                "invalid".to_string()
-            ))),
+            FFIKernelError::from(KernelError::invalid_log_segment("invalid")),
             FFIKernelError::InvalidLogSegment
         );
         assert_eq!(
-            FFIKernelError::from(KernelError::from(
-                KernelErrorCondition::LogTailVersionsNotContiguous {
-                    first_version: 1,
-                    second_version: 3,
-                }
-            )),
+            FFIKernelError::from(KernelError::log_tail_versions_not_contiguous(1, 3)),
             FFIKernelError::InvalidLogSegment
         );
         assert_eq!(FFIKernelError::InvalidLogSegment as i32, 47);
         assert_eq!(FFIKernelError::UnpublishedVersionError as i32, 48);
         assert_eq!(FFIKernelError::EmptyLogError as i32, 49);
 
-        let start_not_found = KernelError::from(KernelErrorCondition::StartVersionNotFound {
-            requested: 5,
-            earliest: 12,
-        });
+        let start_not_found = KernelError::start_version_not_found(5, 12);
         assert_eq!(
             start_not_found.to_string(),
             "Start version 5 is not available; earliest available version is 12."
@@ -645,9 +569,7 @@ mod error_code_tests {
     #[test]
     fn invalid_geo_params_error_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::from(KernelErrorCondition::InvalidGeoParams(
-                "invalid".to_string()
-            ))),
+            FFIKernelError::from(KernelError::invalid_geo_params("invalid")),
             FFIKernelError::InvalidGeoParamsError
         );
         assert_eq!(FFIKernelError::InvalidGeoParamsError as i32, 52);
@@ -662,9 +584,7 @@ mod error_code_tests {
     #[test]
     fn max_catalog_version_error_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::from(KernelErrorCondition::MaxCatalogVersion(
-                "invalid".to_string()
-            ))),
+            FFIKernelError::from(KernelError::max_catalog_version("invalid")),
             FFIKernelError::MaxCatalogVersionError
         );
         assert_eq!(FFIKernelError::MaxCatalogVersionError as i32, 53);
@@ -679,9 +599,7 @@ mod error_code_tests {
     #[test]
     fn table_already_exists_at_path_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::from(
-                KernelErrorCondition::TableAlreadyExistsAtPath("memory:///table".to_string())
-            )),
+            FFIKernelError::from(KernelError::table_already_exists_at_path("memory:///table")),
             FFIKernelError::TableAlreadyExistsAtPath
         );
         assert_eq!(FFIKernelError::TableAlreadyExistsAtPath as i32, 54);
@@ -697,9 +615,7 @@ mod error_code_tests {
     #[test]
     fn unsupported_file_uri_error_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::from(KernelErrorCondition::UnsupportedFileUri(
-                "invalid".to_string()
-            ))),
+            FFIKernelError::from(KernelError::unsupported_file_uri("invalid")),
             FFIKernelError::UnsupportedFileUriError
         );
         assert_eq!(FFIKernelError::UnsupportedFileUriError as i32, 57);
@@ -715,9 +631,7 @@ mod error_code_tests {
     #[test]
     fn unsupported_referenced_file_path_error_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::from(
-                KernelErrorCondition::UnsupportedReferencedFilePath("invalid".to_string())
-            )),
+            FFIKernelError::from(KernelError::unsupported_referenced_file_path("invalid")),
             FFIKernelError::UnsupportedReferencedFilePathError
         );
         assert_eq!(
@@ -739,9 +653,7 @@ mod error_code_tests {
     #[test]
     fn invalid_interval_error_has_stable_ffi_mapping() {
         assert_eq!(
-            FFIKernelError::from(KernelError::from(KernelErrorCondition::InvalidInterval(
-                "invalid".to_string()
-            ))),
+            FFIKernelError::from(KernelError::invalid_interval("invalid")),
             FFIKernelError::InvalidIntervalError
         );
         assert_eq!(FFIKernelError::InvalidIntervalError as i32, 56);

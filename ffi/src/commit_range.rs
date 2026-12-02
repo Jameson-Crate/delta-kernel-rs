@@ -3,9 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use delta_kernel::commit_range::{CommitAction, CommitRange, DeltaAction as KernelDeltaAction};
 use delta_kernel::path::ParsedLogPath;
 use delta_kernel::snapshot::SnapshotRef;
-use delta_kernel::{
-    KernelError, KernelErrorCondition, KernelResult, KernelResultIterator, LogPath, Version,
-};
+use delta_kernel::{KernelError, KernelResult, KernelResultIterator, LogPath, Version};
 use delta_kernel_ffi_macros::handle_descriptor;
 use url::Url;
 
@@ -234,9 +232,9 @@ fn commit_range_builder_build_impl(
     } else if let Some(max_catalog_version) = builder.max_catalog_version {
         kernel_builder = kernel_builder.with_log_tail(builder.log_tail, max_catalog_version);
     } else {
-        return Err(KernelError::from(KernelErrorCondition::MaxCatalogVersion(
-            "Max catalog version is required when providing a log tail.".to_string(),
-        )));
+        return Err(KernelError::max_catalog_version(
+            "Max catalog version is required when providing a log tail.",
+        ));
     }
     let range = kernel_builder.build(engine.as_ref())?;
     Ok(Arc::new(range).into())

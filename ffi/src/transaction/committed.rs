@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use delta_kernel::Result;
 use delta_kernel::transaction::CommitResult;
-use delta_kernel::{KernelErrorCondition, Result};
 
 use super::ExclusiveCommittedTransaction;
 use crate::handle::Handle;
@@ -22,12 +22,10 @@ pub(super) fn commit_result_to_committed_handle<STATE>(
             "commit failed: retryable transaction not supported in FFI (yet)",
         )
         .into()),
-        CommitResult::Conflicted(conflicted) => Err(delta_kernel::KernelError::from(
-            KernelErrorCondition::Generic(format!(
-                "commit conflict at version {}",
-                conflicted.conflict_version()
-            )),
-        )
+        CommitResult::Conflicted(conflicted) => Err(delta_kernel::KernelError::generic(format!(
+            "commit conflict at version {}",
+            conflicted.conflict_version()
+        ))
         .into()),
     }
 }

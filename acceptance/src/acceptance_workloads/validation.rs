@@ -542,7 +542,7 @@ pub fn validate_snapshot(
 
 #[cfg(test)]
 mod tests {
-    use delta_kernel::KernelErrorCondition;
+
     use delta_kernel::arrow::array::{ArrayRef, Int32Array, TimestampNanosecondArray};
     use delta_kernel::arrow::datatypes::{Field, Schema, TimeUnit};
     use delta_kernel_workloads::models::{ExpectedError, SnapshotExpected};
@@ -577,28 +577,21 @@ mod tests {
     fn expected_error_rejects_unrelated_kernel_error() {
         let expected = expected_error("DELTA_STATE_RECOVER_ERROR");
         assert!(
-            validate_expected_error(
-                &KernelError::from(KernelErrorCondition::MissingMetadata).into(),
-                &expected
-            )
-            .is_ok()
+            validate_expected_error(&KernelError::missing_metadata().into(), &expected).is_ok()
         );
         assert!(
             validate_expected_error(
-                &KernelError::from(KernelErrorCondition::InvalidCheckpoint(
-                    "Had a _last_checkpoint hint but didn't find any checkpoints".to_string()
-                ))
+                &KernelError::invalid_checkpoint(
+                    "Had a _last_checkpoint hint but didn't find any checkpoints"
+                )
                 .into(),
                 &expected
             )
             .is_ok()
         );
 
-        let error = validate_expected_error(
-            &KernelError::from(KernelErrorCondition::FileNotFound("x".into())).into(),
-            &expected,
-        )
-        .expect_err("wrong error category must fail");
+        let error = validate_expected_error(&KernelError::file_not_found("x").into(), &expected)
+            .expect_err("wrong error category must fail");
         assert!(error.contains("Expected error category 'DELTA_STATE_RECOVER_ERROR'"));
     }
 
@@ -653,7 +646,7 @@ mod tests {
     fn versions_not_contiguous_accepts_missing_version() {
         assert!(expected_error_matches(
             &expected_error("DELTA_VERSIONS_NOT_CONTIGUOUS"),
-            &KernelError::from(KernelErrorCondition::MissingVersion(2))
+            &KernelError::missing_version(2)
         ));
     }
 
@@ -664,7 +657,7 @@ mod tests {
         );
         assert!(expected_error_matches(
             &expected_error("COLUMN_ALREADY_EXISTS"),
-            &KernelError::from(KernelErrorCondition::MalformedJson(malformed_json))
+            &KernelError::from(malformed_json)
         ));
     }
 
@@ -725,7 +718,7 @@ mod tests {
         }
 
         // A missing table at the latest version must surface as the Delta condition.
-        let empty_log = KernelError::from(KernelErrorCondition::EmptyLog).into();
+        let empty_log = KernelError::empty_log().into();
         assert!(
             validate_expected_error(&empty_log, &expected_error("DELTA_TABLE_NOT_FOUND")).is_err()
         );
@@ -742,11 +735,11 @@ mod tests {
     fn version_errors_match_kernel_version_failures() {
         assert!(expected_error_matches(
             &expected_error("DELTA_VERSION_NOT_FOUND"),
-            &KernelError::from(KernelErrorCondition::MissingVersion(2))
+            &KernelError::missing_version(2)
         ));
         assert!(expected_error_matches(
             &expected_error("DELTA_VERSION_NOT_FOUND"),
-            &KernelError::from(KernelErrorCondition::EmptyLog)
+            &KernelError::empty_log()
         ));
         assert!(expected_error_matches(
             &expected_error("DELTA_TABLE_RESTORE_VERSION_INVALID"),
@@ -759,21 +752,17 @@ mod tests {
         let expected = expected_error("FAILED_READ_FILE.DBR_FILE_NOT_EXIST");
         assert!(expected_error_matches(
             &expected,
-            &KernelError::from(KernelErrorCondition::FileNotFound(
-                "missing.parquet".to_string()
-            ))
+            &KernelError::file_not_found("missing.parquet")
         ));
         assert!(!expected_error_matches(
             &expected,
-            &KernelError::from(KernelErrorCondition::ObjectStore(
-                delta_kernel::object_store::Error::Generic {
-                    store: "test",
-                    source: Box::new(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "permission denied"
-                    )),
-                }
-            ))
+            &KernelError::from(delta_kernel::object_store::Error::Generic {
+                store: "test",
+                source: Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "permission denied"
+                )),
+            })
         ));
     }
 
@@ -785,10 +774,8 @@ mod tests {
         ));
         assert!(!expected_error_matches(
             &expected_error("DELTA_INVALID_PROTOCOL_VERSION"),
-            &KernelError::from(KernelErrorCondition::Arrow(
-                delta_kernel::arrow::error::ArrowError::JsonError(
-                    "metadata decode failed".to_string()
-                )
+            &KernelError::from(delta_kernel::arrow::error::ArrowError::JsonError(
+                "metadata decode failed".to_string()
             ))
         ));
     }

@@ -186,9 +186,7 @@ mod tests {
     use std::process::Command;
     use std::sync::Arc;
 
-    use delta_kernel::{
-        DeltaError, DeltaErrorCondition, Engine, Error, KernelError, KernelErrorCondition,
-    };
+    use delta_kernel::{DeltaError, DeltaErrorCondition, Engine, Error, KernelError};
     use rstest::rstest;
 
     use super::{DeltaErrorInfo, ErrorAllocators, KernelErrorInfo};
@@ -369,13 +367,11 @@ mod tests {
             allocate_delta_error: delta,
         };
         let error = match delta_source {
-            None => Error::Kernel(KernelError::from(KernelErrorCondition::MissingVersion(7))),
+            None => Error::Kernel(KernelError::missing_version(7)),
             Some(with_source) => DeltaError::for_test(
                 DeltaErrorCondition::DeltaVersionsNotContiguous,
                 &["10,12\0東京", "10", "12", "12"],
-                with_source.then(|| {
-                    Box::new(KernelError::from(KernelErrorCondition::MissingVersion(11))) as _
-                }),
+                with_source.then(|| Box::new(KernelError::missing_version(11)) as _),
             )
             .unwrap()
             .into(),
@@ -440,7 +436,7 @@ mod tests {
         assert_eq!(output.fields, expected);
         assert_eq!(output.backtrace, expected_backtrace);
         let expected_sources = if delta_source == Some(true) {
-            vec![KernelError::from(KernelErrorCondition::MissingVersion(11)).to_string()]
+            vec![KernelError::missing_version(11).to_string()]
         } else {
             Vec::new()
         };
@@ -453,10 +449,7 @@ mod tests {
     fn allocation_copies_backtrace_and_source_chain(
         #[case] delta_error: bool,
         #[values(false, true)] backtraced_source: bool,
-        #[values(
-            KernelError::from(delta_kernel::KernelErrorCondition::MissingVersion(7)),
-            KernelError::from(delta_kernel::KernelErrorCondition::EmptyLog)
-        )]
+        #[values(KernelError::missing_version(7), KernelError::empty_log())]
         root_cause: KernelError,
     ) {
         let mut output = Capture::default();
@@ -466,9 +459,7 @@ mod tests {
             allocate_delta_error: delta,
         };
         let root_message = root_cause.to_string();
-        let source = KernelError::from(KernelErrorCondition::GenericError {
-            source: Box::new(root_cause),
-        });
+        let source = KernelError::generic_err(Box::new(root_cause));
         let mut expected_sources = vec![source.to_string(), root_message];
         let source = if backtraced_source {
             let source = (source).with_backtrace();
@@ -485,10 +476,7 @@ mod tests {
         let error = if delta_error {
             DeltaError::path_does_not_exist("memory:///table/", Some(Box::new(source))).into()
         } else {
-            KernelError::from(KernelErrorCondition::GenericError {
-                source: Box::new(source),
-            })
-            .into()
+            KernelError::generic_err(Box::new(source)).into()
         };
         let expected_backtrace = if let Error::Delta(error) = &error {
             let captured = error.backtrace().status() == BacktraceStatus::Captured;
