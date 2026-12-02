@@ -11,7 +11,7 @@ use delta_kernel::object_store::ObjectStoreExt as _;
 use delta_kernel::object_store::path::Path;
 use delta_kernel::schema::{SchemaRef, schema_ref};
 use delta_kernel::table_features::TableFeature;
-use delta_kernel::{KernelError, Snapshot, Version};
+use delta_kernel::{KernelErrorCondition, Snapshot, Version};
 use itertools::Itertools as _;
 use rstest::rstest;
 use serde_json::Value;
@@ -153,10 +153,13 @@ fn compaction_matches_existing_compaction_intervals(
     assert_batches_sorted_eq!(expected, &written);
 
     assert!(matches!(
-        write_log_compaction(&snapshot, &engine, store.clone(), start, end),
-        Err(delta_kernel::Error::Kernel(KernelError::FileAlreadyExists(
-            _
-        )))
+        &(write_log_compaction(&snapshot, &engine, store.clone(), start, end)),
+        Err(delta_kernel::Error::Kernel(
+                kernel_error
+            )) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::FileAlreadyExists(_)
+        )
     ));
     assert_eq!(std::fs::read(path.to_file_path().unwrap())?, before);
     Ok(())

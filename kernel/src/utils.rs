@@ -78,25 +78,25 @@ pub(crate) fn try_parse_uri(uri: impl AsRef<str>) -> KernelResult<Url> {
         UriType::LocalPath(path) => {
             if !path.exists() {
                 // When we support writes, create a directory if we can
-                return Err(KernelError::InvalidTableLocation(format!(
+                return Err(KernelError::invalid_table_location(format!(
                     "Path does not exist: {path:?}"
                 )));
             }
             if !path.is_dir() {
-                return Err(KernelError::InvalidTableLocation(format!(
+                return Err(KernelError::invalid_table_location(format!(
                     "{path:?} is not a directory"
                 )));
             }
             let path = std::fs::canonicalize(path).map_err(|err| {
                 let msg = format!("Invalid table location: {uri} Error: {err:?}");
-                KernelError::InvalidTableLocation(msg)
+                KernelError::invalid_table_location(msg)
             })?;
             Url::from_directory_path(path.clone()).map_err(|_| {
                 let msg = format!(
                     "Could not construct a URL from canonicalized path: {path:?}.\n\
                      Something must be very wrong with the table path."
                 );
-                KernelError::InvalidTableLocation(msg)
+                KernelError::invalid_table_location(msg)
             })?
         }
         UriType::Url(url) => url,

@@ -174,6 +174,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::KernelErrorCondition;
     use crate::unit_test_utils::assert_result_error_with_message;
 
     #[rstest]
@@ -355,8 +356,11 @@ mod tests {
 
         if let Some(expected_error) = expected_error {
             assert!(matches!(
-                result,
-                Err(KernelError::InvalidTransactionState(_))
+                &(result),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::InvalidTransactionState(_)
+                )
             ));
             assert_result_error_with_message(result, expected_error);
         } else {

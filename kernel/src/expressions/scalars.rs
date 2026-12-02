@@ -223,7 +223,7 @@ impl ArrayData {
                     ))
                 // check element types match
                 } else if *tpe.element_type() != v.data_type() {
-                    Err(KernelError::Schema(format!(
+                    Err(KernelError::schema(format!(
                         "Array scalar type mismatch: expected {}, got {}",
                         tpe.element_type(),
                         v.data_type()
@@ -297,7 +297,7 @@ impl MapData {
                 let (k, v) = (key.into(), val.into());
                 // check key types match
                 if k.data_type() != *key_type {
-                    Err(KernelError::Schema(format!(
+                    Err(KernelError::schema(format!(
                         "Map scalar type mismatch: expected key type {}, got key type {}",
                         key_type,
                         k.data_type()
@@ -307,7 +307,7 @@ impl MapData {
                     Err(KernelError::schema("Map key cannot be null"))
                 // check val types match
                 } else if v.data_type() != *val_type {
-                    Err(KernelError::Schema(format!(
+                    Err(KernelError::schema(format!(
                         "Map scalar type mismatch: expected value type {}, got value type {}",
                         val_type,
                         v.data_type()
@@ -1048,7 +1048,8 @@ impl PrimitiveType {
     ///
     /// # Errors
     ///
-    /// Returns [`KernelError::ParseError`] if `raw` is not a valid encoding of this type.
+    /// Returns [`crate::KernelErrorCondition::ParseError`] if `raw` is not a valid encoding of this
+    /// type.
     ///
     /// [partition value serialization]: https://github.com/delta-io/delta/blob/master/PROTOCOL.md#partition-value-serialization
     pub fn parse_scalar(&self, raw: &str) -> KernelResult<Scalar> {
@@ -1116,7 +1117,7 @@ impl PrimitiveType {
             IntervalDayTime(dtype) => parse_day_time_interval(raw, *dtype),
             // Kernel does not support parsing text into Geometry/Geography types yet.
             #[cfg(feature = "geo-type-in-dev")]
-            Geometry(_) | Geography(_) => Err(KernelError::Unsupported(format!(
+            Geometry(_) | Geography(_) => Err(KernelError::unsupported(format!(
                 "parse_scalar is not supported for {self:?}"
             ))),
         }
@@ -1143,7 +1144,7 @@ impl PrimitiveType {
     }
 
     fn parse_error(&self, raw: &str) -> KernelError {
-        KernelError::ParseError(raw.to_string(), self.data_type())
+        KernelError::parse_error(raw, self.data_type())
     }
 
     /// Parse a string as a scalar value, returning an error if the string is not parseable.
@@ -1437,11 +1438,11 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::Predicate as Pred;
     use crate::expressions::{BinaryPredicateOp, col, lit};
     use crate::schema::{ColumnNamesAndTypes, ToSchema, lazy_schema_ref, schema, schema_ref};
     use crate::table_features::TableFeature;
     use crate::unit_test_utils::assert_result_error_with_message;
+    use crate::{KernelErrorCondition, Predicate as Pred};
 
     #[rstest]
     #[case::truncates(Scalar::Integer(7), Scalar::Integer(2), Some(Scalar::Integer(3)))]
@@ -1480,7 +1481,7 @@ mod tests {
     fn test_geo_parse_scalar_unsupported(#[case] ptype: PrimitiveType) {
         let err = ptype.parse_scalar("anything").unwrap_err();
         assert!(
-            matches!(err, KernelError::Unsupported(_)),
+            matches!(err.condition(), KernelErrorCondition::Unsupported(_)),
             "expected Unsupported, got: {err:?}"
         );
     }
@@ -1606,8 +1607,8 @@ mod tests {
 
     fn expect_fail_parse(raw: &str, prec: u8, scale: u8) {
         let s = PrimitiveType::decimal(prec, scale).unwrap();
-        match s.parse_scalar(raw) {
-            Err(KernelError::ParseError(..)) => {}
+        match s.parse_scalar(raw).as_ref().map_err(KernelError::condition) {
+            Err(KernelErrorCondition::ParseError(..)) => {}
             other => panic!("expected ParseError for {raw:?}, got {other:?}"),
         }
     }
@@ -2178,12 +2179,12 @@ mod tests {
         let scalar = Scalar::interval_year_month(months, dtype);
         if dtype == IntervalYearToMonthType::IntervalYear && months % MONTHS_PER_YEAR != 0 {
             assert!(matches!(
-                payload.unwrap_err(),
-                KernelError::InvalidInterval(_)
+                (payload.unwrap_err()).condition(),
+                KernelErrorCondition::InvalidInterval(_)
             ));
             assert!(matches!(
-                scalar.unwrap_err(),
-                KernelError::InvalidInterval(_)
+                (scalar.unwrap_err()).condition(),
+                KernelErrorCondition::InvalidInterval(_)
             ));
             return;
         }
@@ -2202,9 +2203,10 @@ mod tests {
     fn interval_year_month_constructor_rejects_unaligned_years(#[case] months: i32) {
         let err =
             Scalar::interval_year_month(months, IntervalYearToMonthType::IntervalYear).unwrap_err();
-        assert!(
-            matches!(err, KernelError::InvalidInterval(message) if message.contains("not divisible by 12"))
-        );
+        assert!(matches!(
+            err.condition(),
+            KernelErrorCondition::InvalidInterval(message) if message.contains("not divisible by 12")
+        ));
     }
 
     #[rstest]
@@ -2292,12 +2294,12 @@ mod tests {
         );
         if micros % dtype.unit_micros() != 0 {
             assert!(matches!(
-                payload.unwrap_err(),
-                KernelError::InvalidInterval(_)
+                (payload.unwrap_err()).condition(),
+                KernelErrorCondition::InvalidInterval(_)
             ));
             assert!(matches!(
-                scalar.unwrap_err(),
-                KernelError::InvalidInterval(_)
+                (scalar.unwrap_err()).condition(),
+                KernelErrorCondition::InvalidInterval(_)
             ));
             assert!(
                 deserialized_data
@@ -2406,9 +2408,10 @@ mod tests {
     ) {
         let primitive = PrimitiveType::interval_year_month(dtype);
         let err = primitive.parse_scalar(literal).unwrap_err();
-        assert!(
-            matches!(err, KernelError::ParseError(raw, ty) if raw == literal && ty == DataType::interval_year_month(dtype))
-        );
+        assert!(matches!(
+            err.condition(),
+            KernelErrorCondition::ParseError(raw, ty) if raw == literal && *ty == DataType::interval_year_month(dtype)
+        ));
     }
 
     #[rstest]
@@ -2429,9 +2432,10 @@ mod tests {
         let err = PrimitiveType::interval_day_time(dtype)
             .parse_scalar(literal)
             .unwrap_err();
-        assert!(
-            matches!(err, KernelError::ParseError(raw, ty) if raw == literal && ty == DataType::interval_day_time(dtype))
-        );
+        assert!(matches!(
+            err.condition(),
+            KernelErrorCondition::ParseError(raw, ty) if raw == literal && *ty == DataType::interval_day_time(dtype)
+        ));
     }
 
     #[test]
@@ -2603,9 +2607,10 @@ mod tests {
             "INTERVAL '-178956970-9' YEAR TO MONTH",
         ] {
             let err = parse_year_month_interval(literal, year_month).unwrap_err();
-            assert!(
-                matches!(err, KernelError::ParseError(raw, ty) if raw == literal && ty == DataType::interval_year_month(year_month))
-            );
+            assert!(matches!(
+                err.condition(),
+                KernelErrorCondition::ParseError(raw, ty) if raw == literal && *ty == DataType::interval_year_month(year_month)
+            ));
         }
         let second = IntervalDayToSecondType::IntervalSecond;
         for literal in [
@@ -2613,9 +2618,10 @@ mod tests {
             "INTERVAL '-9223372036854.775809' SECOND",
         ] {
             let err = parse_day_time_interval(literal, second).unwrap_err();
-            assert!(
-                matches!(err, KernelError::ParseError(raw, ty) if raw == literal && ty == DataType::interval_day_time(second))
-            );
+            assert!(matches!(
+                err.condition(),
+                KernelErrorCondition::ParseError(raw, ty) if raw == literal && *ty == DataType::interval_day_time(second)
+            ));
         }
     }
 

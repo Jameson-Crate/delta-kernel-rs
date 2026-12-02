@@ -60,7 +60,7 @@ impl RowVisitor for SelectionVectorVisitor {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == 1,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of SelectionVectorVisitor getters: {}",
                 getters.len()
             ))
@@ -129,7 +129,7 @@ impl AddVisitor {
         };
         require!(
             getters.len() == expected_getters,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of AddVisitor getters: {}",
                 getters.len()
             ))
@@ -213,7 +213,7 @@ impl RemoveVisitor {
         };
         require!(
             getters.len() == expected_getters,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of RemoveVisitor getters: {}",
                 getters.len()
             ))
@@ -312,7 +312,7 @@ impl RowVisitor for CdcVisitor {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == 5,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of CdcVisitor getters: {}",
                 getters.len()
             ))
@@ -360,7 +360,7 @@ impl SetTransactionVisitor {
     ) -> KernelResult<SetTransaction> {
         require!(
             getters.len() == 3,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of SetTransactionVisitor getters: {}",
                 getters.len()
             ))
@@ -434,7 +434,7 @@ impl RowVisitor for SidecarVisitor {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == 4,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of SidecarVisitor getters: {}",
                 getters.len()
             ))
@@ -482,7 +482,7 @@ impl DomainMetadataVisitor {
     ) -> KernelResult<DomainMetadata> {
         require!(
             getters.len() == 3,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of DomainMetadataVisitor getters: {}",
                 getters.len()
             ))
@@ -556,7 +556,7 @@ pub(crate) fn visit_deletion_vector_at<'a>(
     getters: &[&'a dyn GetData<'a>],
 ) -> KernelResult<Option<DeletionVectorDescriptor>> {
     if getters.len() < DELETION_VECTOR_GETTER_COUNT {
-        return Err(KernelError::InternalError(format!(
+        return Err(KernelError::internal_error(format!(
             "Wrong number of DeletionVectorVisitor getters: {}",
             getters.len()
         )));
@@ -592,7 +592,7 @@ fn visit_back_reference_at<'a>(
     getters: &[&'a dyn GetData<'a>],
 ) -> KernelResult<Option<BackReference>> {
     if getters.len() < BACK_REFERENCE_GETTER_COUNT {
-        return Err(KernelError::InternalError(format!(
+        return Err(KernelError::internal_error(format!(
             "Wrong number of BackReference getters: {}",
             getters.len()
         )));
@@ -617,7 +617,7 @@ pub(crate) fn visit_metadata_at<'a>(
 ) -> KernelResult<Option<Metadata>> {
     require!(
         getters.len() == 9,
-        KernelError::InternalError(format!(
+        KernelError::internal_error(format!(
             "Wrong number of MetadataVisitor getters: {}",
             getters.len()
         ))
@@ -665,7 +665,7 @@ pub(crate) fn visit_protocol_at<'a>(
 ) -> KernelResult<Option<Protocol>> {
     require!(
         getters.len() == 4,
-        KernelError::InternalError(format!(
+        KernelError::internal_error(format!(
             "Wrong number of ProtocolVisitor getters: {}",
             getters.len()
         ))
@@ -734,7 +734,7 @@ impl RowVisitor for InCommitTimestampVisitor {
     ) -> KernelResult<()> {
         require!(
             getters.len() == 1,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of InCommitTimestampVisitor getters: {}",
                 getters.len()
             ))
@@ -849,7 +849,7 @@ impl RowVisitor for CheckpointVisitor {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == 1,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of CheckpointVisitor getters: {}",
                 getters.len()
             ))

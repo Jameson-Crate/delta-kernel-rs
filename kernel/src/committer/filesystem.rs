@@ -10,7 +10,8 @@ use crate::committer::write_commit_json_declarative;
 #[cfg(feature = "declarative-plans")]
 use crate::plans::{RelationRef, ScopedPlanExecutor};
 use crate::{
-    Engine, FileMeta, FilteredEngineData, KernelError, KernelResult, KernelResultIterator,
+    Engine, FileMeta, FilteredEngineData, KernelError, KernelErrorCondition, KernelResult,
+    KernelResultIterator,
 };
 
 /// The `FileSystemCommitter` is an internal implementation of the `Committer` trait which
@@ -39,7 +40,12 @@ impl FileSystemCommitter {
                 );
                 Ok(CommitResponse::Committed { file_meta })
             }
-            Err(KernelError::FileAlreadyExists(_)) => {
+            Err(error)
+                if matches!(
+                    error.condition(),
+                    KernelErrorCondition::FileAlreadyExists(_)
+                ) =>
+            {
                 info!(
                     conflicting_version = version,
                     "Filesystem commit conflict: target version already exists"
@@ -137,7 +143,7 @@ mod tests {
     use crate::path::LogRoot;
     use crate::schema::schema_ref;
     use crate::transaction::UpdateTableOperation;
-    use crate::{EngineData, Error, KernelError, create_row};
+    use crate::{EngineData, Error, KernelErrorCondition, create_row};
 
     #[derive(Clone, Copy)]
     enum CommitStyle {
@@ -206,8 +212,11 @@ mod tests {
             .commit(&engine)
             .unwrap_err();
         assert!(matches!(
-            err,
-            Error::Kernel(KernelError::Generic(e)) if e.contains("This table is catalog-managed and requires a catalog committer.")
+            &(err),
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(e) if e.contains("This table is catalog-managed and requires a catalog committer.")
+            )
         ));
     }
 

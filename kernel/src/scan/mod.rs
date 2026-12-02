@@ -397,8 +397,8 @@ impl StatsOptions {
     ///
     /// # Errors
     ///
-    /// Returns [`KernelError::Unsupported`] if VARIANT or Geometry min/max stats are requested
-    /// without struct stats output or with JSON stats synthesis.
+    /// Returns [`crate::KernelErrorCondition::Unsupported`] if VARIANT or Geometry min/max stats
+    /// are requested without struct stats output or with JSON stats synthesis.
     pub(crate) fn validate(&self) -> KernelResult<()> {
         for (include, option) in [
             (self.variant_min_max, "with_variant_min_max_stats"),
@@ -693,7 +693,7 @@ impl ScanBuilder {
     /// cancellation to the engine's handlers and disables scan-local checks on cached metadata.
     ///
     /// [`CancellationToken`]: crate::CancellationToken
-    /// [`KernelError::Cancelled`]: crate::KernelError::Cancelled
+    /// [`crate::KernelErrorCondition::Cancelled`]: crate::KernelErrorCondition::Cancelled
     pub fn with_cancellation_token(
         mut self,
         token: impl Into<Option<CancellationTokenRef>>,
@@ -1295,8 +1295,8 @@ impl Scan {
     /// if `existing_version` exceeds the snapshot version, or if scan metadata cannot be
     /// restored or read.
     /// Advancing cached metadata requires original commits after `existing_version`, or returns
-    /// [`KernelError::OriginalCommitsUnavailable`]. If a newer checkpoint prevents reuse, the
-    /// existing metadata is discarded and a full scan is performed instead.
+    /// [`crate::KernelErrorCondition::OriginalCommitsUnavailable`]. If a newer checkpoint prevents
+    /// reuse, the existing metadata is discarded and a full scan is performed instead.
     #[allow(unused)]
     #[internal_api]
     pub(crate) fn scan_metadata_from(
@@ -1344,7 +1344,7 @@ impl Scan {
             CancellableIterator::new(existing_data.map(Ok), self.cancellation_token.clone());
 
         if existing_version > self.snapshot.version() {
-            return Err(Error::Kernel(KernelError::Generic(format!(
+            return Err(Error::Kernel(KernelError::generic(format!(
                 "existing_version {} is greater than current version {}",
                 existing_version,
                 self.snapshot.version()

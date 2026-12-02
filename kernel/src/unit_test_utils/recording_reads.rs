@@ -95,7 +95,7 @@ impl RecordingReads {
             std::thread::sleep(self.cancel_delay);
             self.token.cancel();
             if token.is_none() {
-                return Err(KernelError::Cancelled);
+                return Err(KernelError::cancelled());
             }
         }
         Ok(())

@@ -131,7 +131,7 @@ impl RowVisitor for RowTrackingVisitor {
 
         for i in 0..row_count {
             let num_records: i64 = getters[0].get_opt(i, NUM_RECORDS)?.ok_or_else(|| {
-                KernelError::InternalError(format!(
+                KernelError::internal_error(format!(
                     "{NUM_RECORDS} must be present in Add actions when row tracking is enabled."
                 ))
             })?;

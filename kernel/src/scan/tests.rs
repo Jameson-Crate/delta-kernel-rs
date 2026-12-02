@@ -39,8 +39,8 @@ use crate::unit_test_utils::TestCancellationToken;
 use crate::unit_test_utils::recording_reads::{Read, RecordingReads};
 use crate::{
     CancellationTokenRef, Engine, EngineData, Error, FileDataReadResultIterator, FileMeta,
-    FileSize, KernelError, KernelResult, KernelResultIterator, ParquetFooter, ParquetHandler,
-    PredicateRef, Result, Snapshot,
+    FileSize, KernelError, KernelErrorCondition, KernelResult, KernelResultIterator, ParquetFooter,
+    ParquetHandler, PredicateRef, Result, Snapshot,
 };
 
 #[cfg(feature = "adaptive-metadata-in-dev")]
@@ -463,10 +463,15 @@ fn column_lookup_catalog_metadata(
 #[case::resolved_path(vec!["id"])]
 fn lookup_classification_preserves_unrelated_kernel_errors(#[case] path: Vec<&str>) {
     let schema = schema! { nullable "id": LONG };
-    let source = KernelError::Schema("missing mapping annotation".into());
+    let source = KernelError::schema("missing mapping annotation");
     let error = column_lookup_error(source, &schema, &ColumnName::new(path), false);
-    assert!(matches!(error, Error::Kernel(KernelError::Schema(message))
-        if message == "missing mapping annotation"));
+    assert!(matches!(
+        &(error),
+        Error::Kernel(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::Schema(message) if message == "missing mapping annotation"
+        )
+    ));
 }
 
 /// Unknown column still fails even with case-insensitive matching.
@@ -978,8 +983,11 @@ fn scan_metadata_from_cancels_cached_metadata_consumption() {
 
     token.cancel();
     assert!(matches!(
-        metadata.next(),
-        Some(Err(Error::Kernel(KernelError::Cancelled)))
+        &(metadata.next()),
+        Some(Err(Error::Kernel(kernel_error))) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::Cancelled
+        )
     ));
 }
 
@@ -1049,10 +1057,17 @@ fn scan_metadata_from_binds_token_to_new_reads(
 
     if pre_cancelled {
         let cancelled = match result {
-            Err(Error::Kernel(KernelError::Cancelled)) => true,
+            Err(Error::Kernel(error))
+                if matches!(error.condition(), KernelErrorCondition::Cancelled) =>
+            {
+                true
+            }
             Ok(mut metadata) => matches!(
-                metadata.next(),
-                Some(Err(Error::Kernel(KernelError::Cancelled)))
+                &(metadata.next()),
+                Some(Err(Error::Kernel(kernel_error))) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Cancelled
+                )
             ),
             Err(_) => false,
         };

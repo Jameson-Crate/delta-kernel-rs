@@ -141,7 +141,7 @@ impl DeletionVectorPath {
         let dv_suffix = Self::relative_path(&self.prefix, &self.uuid);
         self.table_path
             .join(&dv_suffix)
-            .map_err(|_| KernelError::DeletionVector(format!("invalid path: {dv_suffix}")))
+            .map_err(|_| KernelError::deletion_vector(format!("invalid path: {dv_suffix}")))
     }
 
     /// Returns the compressed encoded path for use in descriptor (prefix + z85 encoded UUID).
@@ -342,8 +342,8 @@ impl DeletionVectorDescriptor {
     ///
     /// # Errors
     ///
-    /// Under normalization, returns [`KernelError::DeletionVector`] for an unknown storage type or
-    /// a malformed DV path.
+    /// Under normalization, returns [`crate::KernelErrorCondition::DeletionVector`] for an unknown
+    /// storage type or a malformed DV path.
     pub(crate) fn unique_id_with_root(
         storage_type: &str,
         path_or_inline_dv: &str,
@@ -401,9 +401,9 @@ impl DeletionVectorDescriptor {
     ///
     /// # Errors
     ///
-    /// Returns [`KernelError::InvalidTableLocation`] if `table_root` does not end with `/`, and
-    /// [`KernelError::DeletionVector`] for a malformed `'u'` path or a `'p'` path that is not a
-    /// valid URL.
+    /// Returns [`crate::KernelErrorCondition::InvalidTableLocation`] if `table_root` does not end
+    /// with `/`, and [`crate::KernelErrorCondition::DeletionVector`] for a malformed `'u'` path
+    /// or a `'p'` path that is not a valid URL.
     pub(crate) fn normalized_unique_id_from_parts(
         storage_type: DeletionVectorStorageType,
         path_or_inline_dv: &str,
@@ -465,7 +465,7 @@ impl DeletionVectorDescriptor {
     pub(crate) fn relative_path(&self) -> KernelResult<String> {
         require!(
             self.storage_type == DeletionVectorStorageType::PersistedRelative,
-            KernelError::DeletionVector(format!(
+            KernelError::deletion_vector(format!(
                 "relative_path is only valid for PersistedRelative, got {:?}",
                 self.storage_type
             ))
@@ -482,7 +482,7 @@ impl DeletionVectorDescriptor {
         let bytes = path_or_inline_dv.as_bytes();
         require!(
             bytes.len() >= 20,
-            KernelError::DeletionVector(format!(
+            KernelError::deletion_vector(format!(
                 "Invalid length {} for {path_or_inline_dv:?}, must be >= 20",
                 bytes.len()
             ))
@@ -490,8 +490,7 @@ impl DeletionVectorDescriptor {
         let prefix_len = bytes.len() - 20;
         let decoded = z85::decode(&bytes[prefix_len..])
             .map_err(|_| KernelError::deletion_vector("Failed to decode DV uuid"))?;
-        let uuid = uuid::Uuid::from_slice(&decoded)
-            .map_err(|err| KernelError::DeletionVector(err.to_string()))?;
+        let uuid = uuid::Uuid::from_slice(&decoded).map_err(KernelError::deletion_vector)?;
         let prefix = std::str::from_utf8(&bytes[..prefix_len])
             .map_err(|_| KernelError::deletion_vector("DV path prefix is not valid UTF-8"))?;
         Ok(DeletionVectorPath::relative_path(prefix, &uuid))
@@ -502,13 +501,16 @@ impl DeletionVectorDescriptor {
             DeletionVectorStorageType::PersistedRelative => {
                 let dv_suffix = self.relative_path()?;
                 let dv_path = parent.join(&dv_suffix).map_err(|_| {
-                    KernelError::DeletionVector(format!("invalid path: {dv_suffix}"))
+                    KernelError::deletion_vector(format!("invalid path: {dv_suffix}"))
                 })?;
                 Ok(Some(dv_path))
             }
             DeletionVectorStorageType::PersistedAbsolute => {
                 Ok(Some(Url::parse(&self.path_or_inline_dv).map_err(|_| {
-                    KernelError::DeletionVector(format!("invalid path: {}", self.path_or_inline_dv))
+                    KernelError::deletion_vector(format!(
+                        "invalid path: {}",
+                        self.path_or_inline_dv
+                    ))
                 })?))
             }
             #[cfg(feature = "adaptive-metadata-in-dev")]
@@ -545,16 +547,15 @@ impl DeletionVectorDescriptor {
                 )?;
                 match magic {
                     ROARING_BITMAP_PORTABLE_MAGIC => {
-                        RoaringTreemap::deserialize_from(&byte_slice[4..]).map_err(|err| {
-                            Error::Kernel(KernelError::DeletionVector(err.to_string()))
-                        })
+                        RoaringTreemap::deserialize_from(&byte_slice[4..])
+                            .map_err(|err| Error::Kernel(KernelError::deletion_vector(err)))
                     }
                     ROARING_BITMAP_NATIVE_MAGIC => {
                         Err(Error::Kernel(KernelError::deletion_vector(
                             "Native serialization in inline bitmaps is not yet supported",
                         )))
                     }
-                    _ => Err(Error::Kernel(KernelError::DeletionVector(format!(
+                    _ => Err(Error::Kernel(KernelError::deletion_vector(format!(
                         "Invalid magic {magic}"
                     )))),
                 }
@@ -563,7 +564,7 @@ impl DeletionVectorDescriptor {
                 let size_in_bytes: u32 =
                     self.size_in_bytes
                         .try_into()
-                        .or(Err(KernelError::DeletionVector(format!(
+                        .or(Err(KernelError::deletion_vector(format!(
                             "size_in_bytes doesn't fit in usize for {path}"
                         ))))?;
 
@@ -594,7 +595,7 @@ impl DeletionVectorDescriptor {
                     self.offset
                         .unwrap_or(1)
                         .try_into()
-                        .or(Err(KernelError::DeletionVector(format!(
+                        .or(Err(KernelError::deletion_vector(format!(
                             "Offset {:?} doesn't fit in usize for {path}",
                             self.offset
                         ))))?;
@@ -607,7 +608,7 @@ impl DeletionVectorDescriptor {
                 let crc_start = this_dv_start + 4 + (size_in_bytes as usize);
                 require!(
                     this_dv_start < dv_data_len,
-                    Error::Kernel(KernelError::DeletionVector(format!(
+                    Error::Kernel(KernelError::deletion_vector(format!(
                         "This DV start is out of bounds for {path} (Offset: {this_dv_start} >= Size: {dv_data_len})"
                     )))
                 );
@@ -617,7 +618,7 @@ impl DeletionVectorDescriptor {
                 require!(
                     dv_size == size_in_bytes,
                     Error::Delta(DeltaError::deletion_vector_size_mismatch(Some(Box::new(
-                        KernelError::DeletionVector(format!(
+                        KernelError::deletion_vector(format!(
                             "DV size mismatch for {path}. Log indicates {size_in_bytes}, file says: {dv_size}"
                         ))
                     ))))
@@ -625,7 +626,7 @@ impl DeletionVectorDescriptor {
                 let magic = read_u32(&mut cursor, Endian::Little)?;
                 require!(
                     magic == ROARING_BITMAP_PORTABLE_MAGIC,
-                    Error::Kernel(KernelError::DeletionVector(format!(
+                    Error::Kernel(KernelError::deletion_vector(format!(
                         "Invalid magic {magic} for {path}"
                     )))
                 );
@@ -635,7 +636,7 @@ impl DeletionVectorDescriptor {
                 // +4 to account for CRC value
                 require!(
                     bytes.len() >= crc_start + 4,
-                    Error::Kernel(KernelError::DeletionVector(format!(
+                    Error::Kernel(KernelError::deletion_vector(format!(
                         "Can't read deletion vector for {path} as there are not enough bytes. Expected {}, but got {}",
                         crc_start + 4,
                         bytes.len()
@@ -652,7 +653,7 @@ impl DeletionVectorDescriptor {
                 require!(
                     crc == expected_crc,
                     Error::Delta(DeltaError::deletion_vector_checksum_mismatch(Some(
-                        Box::new(KernelError::DeletionVector(format!(
+                        Box::new(KernelError::deletion_vector(format!(
                             "CRC32 checksum mismatch for {path}. Got: {crc}, expected: {expected_crc}"
                         )))
                     )))
@@ -661,7 +662,7 @@ impl DeletionVectorDescriptor {
                 let dv_bytes = bytes.slice(bitmap_start..crc_start);
                 let cursor = Cursor::new(dv_bytes);
                 Ok(RoaringTreemap::deserialize_from(cursor).map_err(|err| {
-                    KernelError::DeletionVector(format!(
+                    KernelError::deletion_vector(format!(
                         "Failed to deserialize deletion vector for {path}: {err}"
                     ))
                 })?)
@@ -695,7 +696,7 @@ impl DeletionVectorDescriptor {
             require!(
                 self.offset
                     .is_some_and(|offset| offset >= PUFFIN_MAGIC.len() as i32),
-                KernelError::DeletionVector(format!(
+                KernelError::deletion_vector(format!(
                     "Puffin deletion vector requires an explicit offset >= {} for {path}",
                     PUFFIN_MAGIC.len()
                 ))
@@ -705,7 +706,7 @@ impl DeletionVectorDescriptor {
             let version = dv_data.first().copied().unwrap_or_default();
             require!(
                 version == 1,
-                KernelError::DeletionVector(format!("Invalid version {version} for {path}"))
+                KernelError::deletion_vector(format!("Invalid version {version} for {path}"))
             );
             Ok(())
         }
@@ -728,7 +729,7 @@ fn read_u32(cursor: &mut Cursor<Bytes>, endian: Endian) -> KernelResult<u32> {
     let mut buf = [0; 4];
     cursor
         .read(&mut buf)
-        .map_err(|err| KernelError::DeletionVector(err.to_string()))?;
+        .map_err(KernelError::deletion_vector)?;
     match endian {
         Endian::Big => Ok(u32::from_be_bytes(buf)),
         Endian::Little => Ok(u32::from_le_bytes(buf)),
@@ -852,11 +853,11 @@ mod tests {
     use roaring::RoaringTreemap;
 
     use super::{DeletionVectorDescriptor, *};
-    use crate::Engine;
     use crate::engine::CancellableEngine;
     use crate::engine::sync::SyncEngine;
     use crate::scan::state::DvInfo;
     use crate::unit_test_utils::{TestCancellationToken, assert_result_error_with_message};
+    use crate::{Engine, KernelErrorCondition};
 
     fn dv_relative() -> DeletionVectorDescriptor {
         DeletionVectorDescriptor {
@@ -1227,7 +1228,10 @@ mod tests {
         let error = inline.read(storage, &parent).unwrap_err();
         assert!(matches!(
             &error,
-            Error::Kernel(KernelError::DeletionVector(_))
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::DeletionVector(_)
+            )
         ));
         assert!(
             error.to_string().contains(expected_error),
@@ -1297,8 +1301,11 @@ mod tests {
         // THEN: framing errors take precedence, while size errors retain their path and source.
         if invalid_framing {
             assert!(matches!(
-                error,
-                Error::Kernel(KernelError::DeletionVector(_))
+                &(error),
+                Error::Kernel(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::DeletionVector(_)
+                )
             ));
         } else {
             let Error::Delta(error) = error else {
@@ -1311,9 +1318,10 @@ mod tests {
                 .unwrap()
                 .downcast_ref::<KernelError>()
                 .unwrap();
-            assert!(
-                matches!(source, KernelError::DeletionVector(message) if message.contains(path.as_str()) && message.contains("99"))
-            );
+            assert!(matches!(
+                source.condition(),
+                KernelErrorCondition::DeletionVector(message) if message.contains(path.as_str()) && message.contains("99")
+            ));
             let info = DvInfo {
                 deletion_vector: Some(descriptor),
             };
@@ -1356,8 +1364,11 @@ mod tests {
         // THEN: framing and magic errors take precedence over the source-preserving checksum error.
         if invalid_framing || invalid_magic {
             assert!(matches!(
-                error,
-                Error::Kernel(KernelError::DeletionVector(_))
+                &(error),
+                Error::Kernel(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::DeletionVector(_)
+                )
             ));
         } else {
             let Error::Delta(error) = error else {
@@ -1370,9 +1381,10 @@ mod tests {
                 .unwrap()
                 .downcast_ref::<KernelError>()
                 .unwrap();
-            assert!(
-                matches!(source, KernelError::DeletionVector(message) if message.contains(path.as_str()) && message.contains("CRC32"))
-            );
+            assert!(matches!(
+                source.condition(),
+                KernelErrorCondition::DeletionVector(message) if message.contains(path.as_str()) && message.contains("CRC32")
+            ));
         }
     }
 
@@ -1470,10 +1482,19 @@ mod tests {
         let rows = info.get_row_indexes(&engine, &parent);
         let selection = crate::scan::selection_vector(&engine, &descriptor, &parent);
         if cancelled {
-            assert!(matches!(rows, Err(Error::Kernel(KernelError::Cancelled))));
             assert!(matches!(
-                selection,
-                Err(Error::Kernel(KernelError::Cancelled))
+                &(rows),
+                Err(Error::Kernel(kernel_error)) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Cancelled
+                )
+            ));
+            assert!(matches!(
+                &(selection),
+                Err(Error::Kernel(kernel_error)) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Cancelled
+                )
             ));
         } else {
             assert_eq!(rows.unwrap().unwrap(), [0, 9]);

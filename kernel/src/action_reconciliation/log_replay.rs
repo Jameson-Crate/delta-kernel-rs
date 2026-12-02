@@ -693,7 +693,7 @@ impl RowVisitor for ActionReconciliationVisitor<'_> {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == 16,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of visitor getters for ActionReconciliationVisitor: {}",
                 getters.len()
             ))
@@ -1328,7 +1328,7 @@ mod tests {
         impl<'a> GetData<'a> for MockErrorGetData {
             fn get_str(&'a self, _: usize, field_name: &str) -> KernelResult<Option<&'a str>> {
                 if field_name == self.error_on_field && self.error_type == "str" {
-                    Err(KernelError::UnexpectedColumnType(format!(
+                    Err(KernelError::unexpected_column_type(format!(
                         "{field_name} is not of type str"
                     ))
                     .with_backtrace())
@@ -1339,7 +1339,7 @@ mod tests {
 
             fn get_int(&'a self, _: usize, field_name: &str) -> KernelResult<Option<i32>> {
                 if field_name == self.error_on_field && self.error_type == "int" {
-                    Err(KernelError::UnexpectedColumnType(format!(
+                    Err(KernelError::unexpected_column_type(format!(
                         "{field_name} is not of type i32"
                     ))
                     .with_backtrace())
@@ -1367,7 +1367,7 @@ mod tests {
 
             fn get_long(&'a self, _: usize, field_name: &str) -> KernelResult<Option<i64>> {
                 if field_name.contains(self.error_field) {
-                    Err(KernelError::UnexpectedColumnType(format!(
+                    Err(KernelError::unexpected_column_type(format!(
                         "{field_name} is not of type i64"
                     ))
                     .with_backtrace())

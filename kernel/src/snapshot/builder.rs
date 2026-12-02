@@ -15,7 +15,10 @@ use crate::metrics::{MetricId, SnapshotLoadMetricContext, SnapshotLoadType};
 use crate::path::DELTA_LOG_DIR_WITH_SLASH;
 use crate::snapshot::{SnapshotHint, SnapshotRef};
 use crate::utils::{PhantomType, is_absent_local_path, require, try_parse_uri};
-use crate::{DeltaError, Engine, Error, KernelError, KernelResult, Result, Snapshot, Version};
+use crate::{
+    DeltaError, Engine, Error, KernelError, KernelErrorCondition, KernelResult, Result, Snapshot,
+    Version,
+};
 
 /// Marker for builders that load a snapshot from a table root.
 #[doc(hidden)]
@@ -169,12 +172,12 @@ impl SnapshotBuilder<FromTableRoot> {
     /// # Errors
     ///
     /// [`build`](Self::build) returns [`Error::Kernel`](crate::Error::Kernel) wrapping
-    /// [`KernelError::SnapshotHint`] for hint conflicts and hinted log-segment validation failures.
-    /// Catalog-version, table-root URI, protocol, and metadata failures retain their Kernel error
-    /// variants, so a local table root that does not exist is
-    /// [`KernelError::InvalidTableLocation`].
+    /// [`crate::KernelErrorCondition::SnapshotHint`] for hint conflicts and hinted log-segment
+    /// validation failures. Catalog-version, table-root URI, protocol, and metadata failures
+    /// retain their Kernel error variants, so a local table root that does not exist is
+    /// [`crate::KernelErrorCondition::InvalidTableLocation`].
     /// Hints that omit original commits on adaptive metadata tables return
-    /// [`KernelError::Unsupported`].
+    /// [`crate::KernelErrorCondition::Unsupported`].
     #[allow(dead_code)]
     #[internal_api]
     pub(crate) fn with_snapshot_hint(mut self, hint: impl Into<Box<SnapshotHint>>) -> Self {
@@ -283,9 +286,10 @@ impl<Mode> SnapshotBuilder<Mode> {
     /// Kernel forwards the token (if any) to cancellation-aware [`Engine`] listing and read
     /// operations, including CRC and imperative protocol/metadata replay. Declarative plan
     /// execution does not use this token. The build fails with [`Error::Kernel`] wrapping
-    /// [`KernelError::Cancelled`] if cancellation is observed during these reads. Snapshot-hint
-    /// builds perform no listing or reads, so the token has no effect on them. By default (or
-    /// when passing `None`), the supplied engine's cancellation behavior is unchanged.
+    /// [`crate::KernelErrorCondition::Cancelled`] if cancellation is observed during these reads.
+    /// Snapshot-hint builds perform no listing or reads, so the token has no effect on them. By
+    /// default (or when passing `None`), the supplied engine's cancellation behavior is
+    /// unchanged.
     ///
     /// This token applies only to the build and is not retained by the snapshot. Builds run
     /// synchronously and may block on I/O, including when a cancellation token is supplied.
@@ -293,7 +297,7 @@ impl<Mode> SnapshotBuilder<Mode> {
     ///
     /// [`CancellationToken`]: crate::CancellationToken
     /// [`Error::Kernel`]: crate::Error::Kernel
-    /// [`KernelError::Cancelled`]: crate::KernelError::Cancelled
+    /// [`crate::KernelErrorCondition::Cancelled`]: crate::KernelErrorCondition::Cancelled
     pub fn with_cancellation_token(
         mut self,
         token: impl Into<Option<CancellationTokenRef>>,
@@ -349,8 +353,9 @@ impl<Mode> SnapshotBuilder<Mode> {
     ///
     /// The [`KernelError`] that detected the missing table is the error's
     /// [`source`](std::error::Error::source). When a target version is set, a build that finds no
-    /// log files returns a Kernel error, such as [`KernelError::EmptyLog`], instead: an existing
-    /// table whose earlier history was removed also has no log files up to that version.
+    /// log files returns a Kernel error, such as [`crate::KernelErrorCondition::EmptyLog`],
+    /// instead: an existing table whose earlier history was removed also has no log files up to
+    /// that version.
     ///
     /// [`DeltaPathDoesNotExist`]: crate::DeltaErrorCondition::DeltaPathDoesNotExist
     /// [`MetricEvent::SnapshotBuildSuccess`]: crate::metrics::MetricEvent::SnapshotBuildSuccess
@@ -514,8 +519,8 @@ impl<Mode> SnapshotBuilder<Mode> {
         // TODO(#3421): Move this Delta error classification into validate_catalog_managed_log_tail
         // when CommitRangeBuilder::build and its callers migrate to `Result`.
         validate_catalog_managed_log_tail(version, max_catalog_version, log_tail).map_err(|error| {
-            match error.without_backtrace() {
-                KernelError::LogTailVersionsNotContiguous {
+            match error.condition() {
+                KernelErrorCondition::LogTailVersionsNotContiguous {
                     first_version,
                     second_version,
                 } if first_version
@@ -554,10 +559,9 @@ impl<Mode> SnapshotBuilder<Mode> {
 
         require!(
             requested_version.is_some() || !is_catalog_managed || max_catalog_version.is_some(),
-            KernelError::MaxCatalogVersion(
+            KernelError::max_catalog_version(
                 "Max catalog version is required when loading the latest catalog-managed snapshot. \
                  Use with_max_catalog_version()."
-                    .to_string()
             )
         );
         // A non-catalog-managed protocol cannot distinguish a downgrade from an ordinary filesystem
@@ -610,28 +614,32 @@ impl<Mode> SnapshotBuilder<Mode> {
 /// A local root that does not exist becomes `DELTA_PATH_DOES_NOT_EXIST`. Any other failure, such
 /// as a root that is not a directory, stays a Kernel error.
 fn classify_table_root_error(table_root: &str, error: KernelError) -> Error {
-    match error {
-        KernelError::InvalidTableLocation(_) if is_absent_local_path(table_root) => {
+    match error.condition() {
+        KernelErrorCondition::InvalidTableLocation(_) if is_absent_local_path(table_root) => {
             DeltaError::path_does_not_exist(table_root, Some(Box::new(error))).into()
         }
-        error => error.into(),
+        _ => error.into(),
     }
 }
 
 /// Classifies a [`LogSegment::for_snapshot`] failure for a snapshot build at `target_version`.
 ///
-/// Without a target version, [`KernelError::EmptyLog`] means that listing from version 0 found no
-/// commit or checkpoint (a usable `_last_checkpoint` fails with `InvalidCheckpoint` instead), so
-/// the table root has no Delta log and the error becomes `DELTA_PATH_DOES_NOT_EXIST`. With a
-/// target version, every failure stays a Kernel error; see [`SnapshotBuilder::build`].
+/// Without a target version, [`crate::KernelErrorCondition::EmptyLog`] means that listing from
+/// version 0 found no commit or checkpoint (a usable `_last_checkpoint` fails with
+/// `InvalidCheckpoint` instead), so the table root has no Delta log and the error becomes
+/// `DELTA_PATH_DOES_NOT_EXIST`. With a target version, every failure stays a Kernel error; see
+/// [`SnapshotBuilder::build`].
 fn classify_log_segment_error(
     table_root: &str,
     target_version: Option<Version>,
     error: Error,
 ) -> Error {
     match error {
-        Error::Kernel(KernelError::EmptyLog) if target_version.is_none() => {
-            DeltaError::path_does_not_exist(table_root, Some(Box::new(KernelError::EmptyLog)))
+        Error::Kernel(ref kernel)
+            if matches!(kernel.condition(), KernelErrorCondition::EmptyLog)
+                && target_version.is_none() =>
+        {
+            DeltaError::path_does_not_exist(table_root, Some(Box::new(KernelError::empty_log())))
                 .into()
         }
         error => error,
@@ -659,7 +667,7 @@ pub(super) mod tests {
     use crate::schema::{ArrayType, DataType, MapType, StructField, StructType};
     use crate::unit_test_utils::{CapturingReporter, install_thread_local_metrics_reporter};
     use crate::utils::FoldWithOption as _;
-    use crate::{DeltaErrorCondition, Result};
+    use crate::{DeltaErrorCondition, KernelErrorCondition, Result};
 
     pub(in crate::snapshot) fn setup_test() -> (Arc<SyncEngine>, Arc<DynObjectStore>, String) {
         let table_root = String::from("memory:///");
@@ -838,7 +846,10 @@ pub(super) mod tests {
             .unwrap()
             .downcast_ref::<KernelError>()
             .unwrap();
-        assert!(matches!(source.without_backtrace(), KernelError::Schema(_)));
+        assert!(matches!(
+            source.condition(),
+            KernelErrorCondition::Schema(_)
+        ));
 
         Ok(())
     }
@@ -904,7 +915,7 @@ pub(super) mod tests {
         let error = SnapshotBuilder::new_for(&table_root)
             .build(engine.as_ref())
             .unwrap_err();
-        assert_path_does_not_exist(&error, &table_root, &KernelError::EmptyLog);
+        assert_path_does_not_exist(&error, &table_root, &KernelError::empty_log());
 
         let events = reporter.events();
         let failure = events
@@ -949,7 +960,10 @@ pub(super) mod tests {
             .source()
             .and_then(|source| source.downcast_ref::<KernelError>())
             .expect("the Kernel error that detected the missing table is the source");
-        assert_eq!(discriminant(source), discriminant(expected_source));
+        assert_eq!(
+            discriminant(source.condition()),
+            discriminant(expected_source.condition())
+        );
     }
 
     fn absent_local_path(dir: &std::path::Path) -> String {
@@ -982,8 +996,12 @@ pub(super) mod tests {
         KernelError::invalid_table_location("")
     )]
     #[case::absent_file_url(absent_file_url, None, KernelError::invalid_table_location(""))]
-    #[case::empty_local_directory(empty_local_directory, None, KernelError::EmptyLog)]
-    #[case::unparseable_last_checkpoint(unparseable_last_checkpoint, None, KernelError::EmptyLog)]
+    #[case::empty_local_directory(empty_local_directory, None, KernelError::empty_log())]
+    #[case::unparseable_last_checkpoint(
+        unparseable_last_checkpoint,
+        None,
+        KernelError::empty_log()
+    )]
     fn build_reports_missing_table_as_path_does_not_exist(
         #[case] table_root: fn(&std::path::Path) -> String,
         #[case] version: Option<Version>,
@@ -1016,7 +1034,13 @@ pub(super) mod tests {
             .build(engine.as_ref())
             .unwrap_err();
         assert!(
-            matches!(error, Error::Kernel(KernelError::EmptyLog)),
+            matches!(
+                &(error),
+                Error::Kernel(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::EmptyLog
+                )
+            ),
             "{error:?}"
         );
     }
@@ -1037,7 +1061,13 @@ pub(super) mod tests {
             .build(engine.as_ref())
             .unwrap_err();
         assert!(
-            matches!(error, Error::Kernel(KernelError::InvalidCheckpoint(_))),
+            matches!(
+                &(error),
+                Error::Kernel(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::InvalidCheckpoint(_)
+                )
+            ),
             "{error:?}"
         );
         Ok(())
@@ -1066,7 +1096,13 @@ pub(super) mod tests {
             .build(&SyncEngine::new())
             .unwrap_err();
         assert!(
-            matches!(error, Error::Kernel(KernelError::InvalidTableLocation(_))),
+            matches!(
+                &(error),
+                Error::Kernel(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::InvalidTableLocation(_)
+                )
+            ),
             "{error:?}"
         );
     }
@@ -1281,7 +1317,6 @@ pub(super) mod tests {
         };
 
         use super::*;
-        use crate::FileMeta;
         use crate::actions::Protocol;
         use crate::log_path::LogPath;
         use crate::metrics::MeteredDeltaEngine;
@@ -1289,6 +1324,7 @@ pub(super) mod tests {
         use crate::snapshot::ChecksumWriteResult;
         use crate::table_features::TableFeature;
         use crate::utils::try_parse_uri;
+        use crate::{FileMeta, KernelErrorCondition};
 
         pub(in crate::snapshot) fn create_log_path(table_root: &str, commit_path: Path) -> LogPath {
             let table_url = try_parse_uri(table_root).expect("Failed to parse table root");
@@ -1362,8 +1398,13 @@ pub(super) mod tests {
             };
 
             assert!(matches!(
-                result,
-                Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+                &(result),
+                Err(Error::Kernel(
+                                kernel_error
+                            )) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::MaxCatalogVersion(_)
+                )
             ));
 
             Ok(())
@@ -1379,8 +1420,13 @@ pub(super) mod tests {
                 .build(engine.as_ref());
 
             assert!(matches!(
-                result,
-                Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+                &(result),
+                Err(Error::Kernel(
+                                kernel_error
+                            )) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::MaxCatalogVersion(_)
+                )
             ));
 
             Ok(())
@@ -1407,8 +1453,13 @@ pub(super) mod tests {
                 .build(engine.as_ref());
 
             assert!(matches!(
-                result,
-                Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+                &(result),
+                Err(Error::Kernel(
+                                kernel_error
+                            )) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::MaxCatalogVersion(_)
+                )
             ));
 
             Ok(())
@@ -1422,8 +1473,13 @@ pub(super) mod tests {
             let result = SnapshotBuilder::new_for(table_root).build(engine.as_ref());
 
             assert!(matches!(
-                result,
-                Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+                &(result),
+                Err(Error::Kernel(
+                                kernel_error
+                            )) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::MaxCatalogVersion(_)
+                )
             ));
 
             Ok(())
@@ -1529,16 +1585,24 @@ pub(super) mod tests {
                     && catalog_managed_at_version[3])
             {
                 assert!(matches!(
-                    result,
-                    Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+                    &(result),
+                    Err(Error::Kernel(
+                                        kernel_error
+                                    )) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::MaxCatalogVersion(_)
+                    )
                 ));
                 return Ok(());
             }
             if base_version.is_some_and(|version| version > expected_version) {
-                assert!(
-                    matches!(result, Err(Error::Kernel(KernelError::Generic(message)))
-                    if message.contains("older than snapshot hint version"))
-                );
+                assert!(matches!(
+                    &(result),
+                    Err(Error::Kernel(kernel_error)) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::Generic(message) if message.contains("older than snapshot hint version")
+                    )
+                ));
                 return Ok(());
             }
             let snapshot = result?;
@@ -1662,8 +1726,13 @@ pub(super) mod tests {
             // Then: require available history and preserve normal replay I/O and tail precedence.
             if !published && !supply_tail {
                 assert!(matches!(
-                    result,
-                    Err(Error::Kernel(KernelError::MissingVersion(1)))
+                    &(result),
+                    Err(Error::Kernel(kernel_error)) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::MissingVersion(
+                                        1
+                                    )
+                    )
                 ));
                 return Ok(());
             }
@@ -1772,8 +1841,13 @@ pub(super) mod tests {
                 .at_version(downgrade_version + 1)
                 .build(engine.as_ref());
             assert!(matches!(
-                missing,
-                Err(Error::Kernel(KernelError::MissingVersion(_)))
+                &(missing),
+                Err(Error::Kernel(kernel_error)) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::MissingVersion(
+                                _
+                            )
+                )
             ));
 
             // When: publish the downgrade and discover any later filesystem changes.
@@ -1813,8 +1887,13 @@ pub(super) mod tests {
             match refresh {
                 DowngradeRefresh::Upgrade => {
                     assert!(matches!(
-                        result,
-                        Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+                        &(result),
+                        Err(Error::Kernel(
+                                                kernel_error
+                                            )) if matches!(
+                            kernel_error.condition(),
+                            KernelErrorCondition::MaxCatalogVersion(_)
+                        )
                     ));
                 }
                 _ => {
@@ -2072,8 +2151,13 @@ pub(super) mod tests {
                 assert_eq!(result?.version(), 1);
             } else {
                 assert!(matches!(
-                    result,
-                    Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+                    &(result),
+                    Err(Error::Kernel(
+                                        kernel_error
+                                    )) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::MaxCatalogVersion(_)
+                    )
                 ));
             }
             Ok(())
@@ -2301,8 +2385,13 @@ pub(super) mod tests {
                 let without_catalog_bound =
                     SnapshotBuilder::new_from(snapshot.clone()).build(engine.as_ref());
                 assert!(matches!(
-                    without_catalog_bound,
-                    Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+                    &(without_catalog_bound),
+                    Err(Error::Kernel(
+                                        kernel_error
+                                    )) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::MaxCatalogVersion(_)
+                    )
                 ));
             }
             Ok(())
@@ -2350,12 +2439,24 @@ pub(super) mod tests {
                 .unwrap_err();
             if replacement_commit.is_some() {
                 assert!(
-                    matches!(error, Error::Kernel(KernelError::InvalidProtocol(_))),
+                    matches!(
+                        &(error),
+                        Error::Kernel(kernel_error) if matches!(
+                            kernel_error.condition(),
+                            KernelErrorCondition::InvalidProtocol(_)
+                        )
+                    ),
                     "{error}"
                 );
             } else {
                 assert!(
-                    matches!(error, Error::Kernel(KernelError::FileNotFound(_))),
+                    matches!(
+                        &(error),
+                        Error::Kernel(kernel_error) if matches!(
+                            kernel_error.condition(),
+                            KernelErrorCondition::FileNotFound(_)
+                        )
+                    ),
                     "{error}"
                 );
             }
@@ -2382,8 +2483,13 @@ pub(super) mod tests {
                 .build(engine.as_ref());
 
             assert!(matches!(
-                result,
-                Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+                &(result),
+                Err(Error::Kernel(
+                                kernel_error
+                            )) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::MaxCatalogVersion(_)
+                )
             ));
 
             Ok(())
@@ -2452,14 +2558,22 @@ pub(super) mod tests {
                 )
                 .build(&engine);
             match (requested_version, max_catalog_version, catalog_managed) {
-                (None, Some(0), _) => assert!(
-                    matches!(result, Err(Error::Kernel(KernelError::Generic(message)))
-                    if message.contains("older than snapshot hint version"))
-                ),
+                (None, Some(0), _) => assert!(matches!(
+                    &(result),
+                    Err(Error::Kernel(kernel_error)) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::Generic(message) if message.contains("older than snapshot hint version")
+                    )
+                )),
                 (Some(_), Some(0), _) | (None, None, true) => {
                     assert!(matches!(
-                        result,
-                        Err(Error::Kernel(KernelError::MaxCatalogVersion(_)))
+                        &(result),
+                        Err(Error::Kernel(
+                                                kernel_error
+                                            )) if matches!(
+                            kernel_error.condition(),
+                            KernelErrorCondition::MaxCatalogVersion(_)
+                        )
                     ));
                 }
                 _ => assert!(Arc::ptr_eq(&initial, &result?)),
@@ -2523,14 +2637,20 @@ pub(super) mod tests {
                 );
                 assert_eq!(error.parameters()[0].value(), "1,3");
                 assert!(matches!(
-                    std::error::Error::source(&error)
-                        .and_then(|source| source.downcast_ref::<KernelError>()),
-                    Some(KernelError::LogTailVersionsNotContiguous { .. })
+                    &(std::error::Error::source(&error)
+                                        .and_then(|source| source.downcast_ref::<KernelError>())),
+                    Some(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::LogTailVersionsNotContiguous { .. }
+                    )
                 ));
             } else {
                 assert!(matches!(
-                    error,
-                    Error::Kernel(KernelError::LogTailVersionsNotContiguous { .. })
+                    &(error),
+                    Error::Kernel(kernel_error) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::LogTailVersionsNotContiguous { .. }
+                    )
                 ));
             }
 
@@ -2559,8 +2679,13 @@ pub(super) mod tests {
                 .build(engine.as_ref());
 
             assert!(matches!(
-                result,
-                Err(Error::Kernel(KernelError::InvalidLogPath(_)))
+                &(result),
+                Err(Error::Kernel(kernel_error)) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::InvalidLogPath(
+                                _
+                            )
+                )
             ));
 
             Ok(())

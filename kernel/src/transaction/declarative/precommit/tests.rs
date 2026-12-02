@@ -2,6 +2,7 @@ use StagedAction::{Add, AddWithStats, Remove};
 use rstest::rstest;
 
 use super::*;
+use crate::KernelErrorCondition;
 use crate::arrow::compute::concat_batches;
 use crate::engine::arrow_data::{ArrowEngineData, EngineDataArrowExt};
 use crate::engine::sync::plan::SyncPlanExecutor;
@@ -34,7 +35,10 @@ fn assert_result(result: KernelResult<()>, expected_error: Option<&str>) -> Kern
     if let Some(message) = expected_error {
         let error = result.unwrap_err();
         assert!(
-            matches!(error, KernelError::InvalidTransactionState(_)),
+            matches!(
+                error.condition(),
+                KernelErrorCondition::InvalidTransactionState(_)
+            ),
             "{error}"
         );
         assert!(error.to_string().contains(message), "{error}");

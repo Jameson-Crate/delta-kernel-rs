@@ -8,7 +8,7 @@ use delta_kernel::schema::{
     ColumnMetadataKey, DataType, GeneratedColumn, MetadataValue, SchemaRef, StructField, StructType,
 };
 use delta_kernel::transaction::{Transaction, UpdateTableOperation};
-use delta_kernel::{KernelError, KernelResult, Snapshot};
+use delta_kernel::{KernelErrorCondition, KernelResult, Snapshot};
 use rstest::rstest;
 use serde_json::json;
 use test_utils::{
@@ -97,7 +97,10 @@ fn assert_gate_error<T: std::fmt::Debug>(result: delta_kernel::Result<T>) {
     let err = result.expect_err("acknowledgement gate must reject this operation");
     let is_gate_error = matches!(
         &err,
-        delta_kernel::Error::Kernel(KernelError::InvalidTransactionState(msg)) if msg.contains("ack_generated_columns")
+        delta_kernel::Error::Kernel(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidTransactionState(msg) if msg.contains("ack_generated_columns")
+        )
     );
     assert!(
         is_gate_error,
@@ -339,7 +342,13 @@ async fn schema_changes_fail_only_on_tables_with_generated_columns(
 
     if lists_feature && has_expression {
         let expected = "Schema changes are not yet supported on tables with generated columns";
-        let rejected = matches!(&result, Err(delta_kernel::Error::Kernel(KernelError::Unsupported(msg))) if msg == expected);
+        let rejected = matches!(
+            &result,
+            Err(delta_kernel::Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Unsupported(msg) if msg == expected
+            )
+        );
         assert!(rejected);
     } else {
         let _txn = result?;
@@ -385,7 +394,13 @@ async fn adding_a_column_with_a_generation_expression_fails(
     );
 
     let key = ColumnMetadataKey::GenerationExpression.as_ref();
-    let rejected = matches!(&result, Err(delta_kernel::Error::Kernel(KernelError::Schema(msg))) if msg.contains(key));
+    let rejected = matches!(
+        &result,
+        Err(delta_kernel::Error::Kernel(kernel_error)) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::Schema(msg) if msg.contains(key)
+        )
+    );
     assert!(rejected);
     Ok(())
 }

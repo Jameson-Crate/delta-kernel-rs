@@ -11,7 +11,7 @@ use crate::object_store::memory::InMemory;
 use crate::object_store::path::Path as ObjectPath;
 use crate::path::tests::multipart_checkpoint_name;
 use crate::unit_test_utils::TestCancellationToken;
-use crate::{Engine as _, FileMeta, KernelResultIterator, StorageHandler};
+use crate::{Engine as _, FileMeta, KernelErrorCondition, KernelResultIterator, StorageHandler};
 
 // size markers used to identify commit sources in tests
 const FILESYSTEM_SIZE_MARKER: u64 = 10;
@@ -1872,7 +1872,13 @@ fn precancelled_token_stops_listing_before_any_storage_call() {
         0,
         Version::MAX,
     );
-    assert!(matches!(result, Err(KernelError::Cancelled)));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::Cancelled
+        )
+    ));
     assert_eq!(pulled.get(), 0);
 }
 
@@ -1895,7 +1901,13 @@ fn mid_listing_cancellation_yields_terminal_error_not_silent_truncation() {
 
     token.cancel();
 
-    assert!(matches!(iter.next(), Some(Err(KernelError::Cancelled))));
+    assert!(matches!(
+        &(iter.next()),
+        Some(Err(kernel_error)) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::Cancelled
+        )
+    ));
     // The listing stopped early rather than draining all 100 entries.
     assert!(pulled.get() < 100);
 }

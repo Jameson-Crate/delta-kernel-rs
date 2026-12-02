@@ -228,7 +228,7 @@ mod tests {
     use super::{Budget, parse};
     use crate::actions::SCHEMA_RECURSION_LIMIT;
     use crate::schema::{ArrayType, DataType, MapType, StructField, StructType};
-    use crate::{Error, KernelError};
+    use crate::{Error, KernelErrorCondition};
 
     #[derive(Debug, Deserialize, PartialEq)]
     struct NestedArrays(Vec<Vec<u8>>);
@@ -293,7 +293,7 @@ mod tests {
                 panic!("expected Kernel error");
             };
             assert_eq!(
-                error.without_backtrace().to_string(),
+                error.condition().to_string(),
                 "Schema error: Table schema is too deeply nested: decoding \
                  metaData.schemaString reached the JSON recursion limit of 1000"
             );
@@ -378,9 +378,9 @@ mod tests {
             let Error::Kernel(error) = result.unwrap_err() else {
                 panic!("expected Kernel error");
             };
-            assert!(matches!(error.without_backtrace(), KernelError::Schema(_)));
+            assert!(matches!(error.condition(), KernelErrorCondition::Schema(_)));
             assert_eq!(
-                error.without_backtrace().to_string(),
+                error.condition().to_string(),
                 format!(
                     "Schema error: Table schema is too deeply nested: decoding \
                      metaData.schemaString reached the JSON recursion limit of {limit}"
@@ -408,8 +408,8 @@ mod tests {
             panic!("expected Kernel error");
         };
         assert!(matches!(
-            error.without_backtrace(),
-            KernelError::MalformedJson(_)
+            error.condition(),
+            KernelErrorCondition::MalformedJson(_)
         ));
     }
 }

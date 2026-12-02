@@ -17,7 +17,9 @@ use delta_kernel::arrow::compute::{cast, concat_batches};
 use delta_kernel::arrow::datatypes::{DataType, Field, Fields, Schema as ArrowSchema, SchemaRef};
 use delta_kernel::engine::arrow_conversion::TryFromKernel;
 use delta_kernel::parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
-use delta_kernel::{DeltaError, DeltaErrorCondition, KernelError, KernelResult};
+use delta_kernel::{
+    DeltaError, DeltaErrorCondition, KernelError, KernelErrorCondition, KernelResult,
+};
 use delta_kernel_workloads::models::{ExpectedError, ReadExpected, SnapshotExpected, TimeTravel};
 use itertools::Itertools;
 use serde_json::Value;
@@ -247,93 +249,93 @@ fn source_is_not_found(error: &(dyn StdError + 'static)) -> bool {
     error.source().is_some_and(source_is_not_found)
 }
 
-fn is_file_not_found_error(error: &KernelError) -> bool {
+fn is_file_not_found_error(error: &KernelErrorCondition) -> bool {
     match error {
-        KernelError::FileNotFound(_) => true,
-        KernelError::ObjectStore(error) => source_is_not_found(error),
-        KernelError::Arrow(delta_kernel::arrow::error::ArrowError::ExternalError(source)) => {
-            source_is_not_found(source.as_ref())
-        }
-        KernelError::Parquet(delta_kernel::parquet::errors::ParquetError::External(source)) => {
-            source_is_not_found(source.as_ref())
-        }
+        KernelErrorCondition::FileNotFound(_) => true,
+        KernelErrorCondition::ObjectStore(error) => source_is_not_found(error),
+        KernelErrorCondition::Arrow(delta_kernel::arrow::error::ArrowError::ExternalError(
+            source,
+        )) => source_is_not_found(source.as_ref()),
+        KernelErrorCondition::Parquet(delta_kernel::parquet::errors::ParquetError::External(
+            source,
+        )) => source_is_not_found(source.as_ref()),
         _ => false,
     }
 }
 
 fn expected_error_matches(expected: &ExpectedError, actual: &KernelError) -> bool {
-    let actual = actual.without_backtrace();
+    let actual = actual.condition();
     match (expected.error_code.as_str(), actual) {
         (
             "DELTA_STATE_RECOVER_ERROR",
-            KernelError::MissingMetadata
-            | KernelError::MissingProtocol
-            | KernelError::MissingMetadataAndProtocol,
+            KernelErrorCondition::MissingMetadata
+            | KernelErrorCondition::MissingProtocol
+            | KernelErrorCondition::MissingMetadataAndProtocol,
         ) => true,
-        ("DELTA_STATE_RECOVER_ERROR", KernelError::InvalidCheckpoint(message)) => {
+        ("DELTA_STATE_RECOVER_ERROR", KernelErrorCondition::InvalidCheckpoint(message)) => {
             message == "Had a _last_checkpoint hint but didn't find any checkpoints"
         }
         (
             "DELTA_TABLE_NOT_FOUND" | "DELTA_MISSING_TRANSACTION_LOG",
-            KernelError::MissingVersion(_) | KernelError::FileNotFound(_),
+            KernelErrorCondition::MissingVersion(_) | KernelErrorCondition::FileNotFound(_),
         ) => true,
         (
             "DELTA_TRUNCATED_TRANSACTION_LOG",
-            KernelError::EmptyLog | KernelError::MissingVersion(_) | KernelError::FileNotFound(_),
+            KernelErrorCondition::EmptyLog | KernelErrorCondition::MissingVersion(_) | KernelErrorCondition::FileNotFound(_),
         ) => true,
-        ("DELTA_LOG_FILE_NOT_FOUND", KernelError::FileNotFound(_)) => true,
+        ("DELTA_LOG_FILE_NOT_FOUND", KernelErrorCondition::FileNotFound(_)) => true,
         (
             "DELTA_LOG_FILE_NOT_FOUND" | "DELTA_TABLE_RESTORE_VERSION_INVALID",
-            KernelError::Generic(message),
+            KernelErrorCondition::Generic(message),
         ) => message == "Only non-negative snapshot versions are supported",
         (
             "DELTA_VERSIONS_NOT_CONTIGUOUS" | "DELTA_VERSIONS_NOT_CONTIGUOUS.GENERIC",
-            KernelError::LogTailVersionsNotContiguous { .. } | KernelError::MissingVersion(_),
+            KernelErrorCondition::LogTailVersionsNotContiguous { .. } | KernelErrorCondition::MissingVersion(_),
         ) => true,
-        ("ColumnMappingUnsupportedException", KernelError::InvalidColumnMappingMode(_)) => true,
-        ("COLUMN_ALREADY_EXISTS", KernelError::Schema(message)) => {
+        ("ColumnMappingUnsupportedException", KernelErrorCondition::InvalidColumnMappingMode(_)) => true,
+        ("COLUMN_ALREADY_EXISTS", KernelErrorCondition::Schema(message)) => {
             message.starts_with("Duplicate field name (case-insensitive):")
         }
-        ("COLUMN_ALREADY_EXISTS", KernelError::MalformedJson(error)) => error
+        ("COLUMN_ALREADY_EXISTS", KernelErrorCondition::MalformedJson(error)) => error
             .to_string()
             .starts_with("Schema error: Duplicate field name (case-insensitive):"),
-        ("UNRESOLVED_COLUMN", KernelError::Generic(message)) => {
+        ("UNRESOLVED_COLUMN", KernelErrorCondition::Generic(message)) => {
             message.starts_with("Cannot determine types for: Identifier(")
         }
-        ("FIELD_NOT_FOUND", KernelError::Generic(message)) => {
+        ("FIELD_NOT_FOUND", KernelErrorCondition::Generic(message)) => {
             message.starts_with("Cannot determine types for: CompoundIdentifier(")
         }
-        ("DELTA_VERSION_NOT_FOUND", KernelError::MissingVersion(_) | KernelError::EmptyLog) => true,
-        ("DELTA_INVALID_PROTOCOL_VERSION", KernelError::Unsupported(message)) => {
+        ("DELTA_VERSION_NOT_FOUND", KernelErrorCondition::MissingVersion(_) | KernelErrorCondition::EmptyLog) => true,
+        ("DELTA_INVALID_PROTOCOL_VERSION", KernelErrorCondition::Unsupported(message)) => {
             message.starts_with("Unsupported minimum reader version ")
         }
-        ("DELTA_INVALID_PROTOCOL_VERSION", KernelError::InvalidProtocol(message)) => {
+        ("DELTA_INVALID_PROTOCOL_VERSION", KernelErrorCondition::InvalidProtocol(message)) => {
             message.contains("min_reader_version")
         }
-        ("DELTA_UNSUPPORTED_READER_VERSION", KernelError::InvalidProtocol(message)) => {
+        ("DELTA_UNSUPPORTED_READER_VERSION", KernelErrorCondition::InvalidProtocol(message)) => {
             message == "Writer features must be present when minimum writer version = 7"
         }
-        ("DELTA_UNSUPPORTED_FEATURES_FOR_READ", KernelError::Unsupported(message)) => {
+        ("DELTA_UNSUPPORTED_FEATURES_FOR_READ", KernelErrorCondition::Unsupported(message)) => {
             message.contains(" is not supported")
         }
         (
             "DELTA_FEATURES_PROTOCOL_METADATA_MISMATCH",
-            KernelError::InvalidProtocol(message),
+            KernelErrorCondition::InvalidProtocol(message),
         ) => message.starts_with(
             "Reader features must contain only ReaderWriter features that are also listed in writer features",
         ),
-        ("DELTA_FEATURES_PROTOCOL_METADATA_MISMATCH", KernelError::Unsupported(message)) => {
+        ("DELTA_FEATURES_PROTOCOL_METADATA_MISMATCH", KernelErrorCondition::Unsupported(message)) => {
             message.contains(" requires ")
         }
         (
             "DELTA_TIMESTAMP_EARLIER_THAN_COMMIT_RETENTION"
             | "DELTA_TIMESTAMP_GREATER_THAN_COMMIT",
-            KernelError::LogHistory(_),
+            KernelErrorCondition::LogHistory(_),
         ) => true,
         ("FAILED_READ_FILE.DBR_FILE_NOT_EXIST", error) => is_file_not_found_error(error),
         ("FAILED_READ_FILE.NO_HINT", error) if is_file_not_found_error(error) => true,
-        ("FAILED_READ_FILE.NO_HINT", KernelError::DeletionVector(_)) => true,
-        ("FAILED_READ_FILE.NO_HINT", KernelError::InternalError(message)) => {
+        ("FAILED_READ_FILE.NO_HINT", KernelErrorCondition::DeletionVector(_)) => true,
+        ("FAILED_READ_FILE.NO_HINT", KernelErrorCondition::InternalError(message)) => {
             message.starts_with("Unsupported deletion vector format option:")
         }
         _ => false,
@@ -540,6 +542,7 @@ pub fn validate_snapshot(
 
 #[cfg(test)]
 mod tests {
+
     use delta_kernel::arrow::array::{ArrayRef, Int32Array, TimestampNanosecondArray};
     use delta_kernel::arrow::datatypes::{Field, Schema, TimeUnit};
     use delta_kernel_workloads::models::{ExpectedError, SnapshotExpected};
@@ -573,11 +576,13 @@ mod tests {
     #[test]
     fn expected_error_rejects_unrelated_kernel_error() {
         let expected = expected_error("DELTA_STATE_RECOVER_ERROR");
-        assert!(validate_expected_error(&KernelError::MissingMetadata.into(), &expected).is_ok());
+        assert!(
+            validate_expected_error(&KernelError::missing_metadata().into(), &expected).is_ok()
+        );
         assert!(
             validate_expected_error(
-                &KernelError::InvalidCheckpoint(
-                    "Had a _last_checkpoint hint but didn't find any checkpoints".to_string()
+                &KernelError::invalid_checkpoint(
+                    "Had a _last_checkpoint hint but didn't find any checkpoints"
                 )
                 .into(),
                 &expected
@@ -585,9 +590,8 @@ mod tests {
             .is_ok()
         );
 
-        let error =
-            validate_expected_error(&KernelError::FileNotFound("x".into()).into(), &expected)
-                .expect_err("wrong error category must fail");
+        let error = validate_expected_error(&KernelError::file_not_found("x").into(), &expected)
+            .expect_err("wrong error category must fail");
         assert!(error.contains("Expected error category 'DELTA_STATE_RECOVER_ERROR'"));
     }
 
@@ -642,7 +646,7 @@ mod tests {
     fn versions_not_contiguous_accepts_missing_version() {
         assert!(expected_error_matches(
             &expected_error("DELTA_VERSIONS_NOT_CONTIGUOUS"),
-            &KernelError::MissingVersion(2)
+            &KernelError::missing_version(2)
         ));
     }
 
@@ -653,7 +657,7 @@ mod tests {
         );
         assert!(expected_error_matches(
             &expected_error("COLUMN_ALREADY_EXISTS"),
-            &KernelError::MalformedJson(malformed_json)
+            &KernelError::from(malformed_json)
         ));
     }
 
@@ -714,7 +718,7 @@ mod tests {
         }
 
         // A missing table at the latest version must surface as the Delta condition.
-        let empty_log = KernelError::EmptyLog.into();
+        let empty_log = KernelError::empty_log().into();
         assert!(
             validate_expected_error(&empty_log, &expected_error("DELTA_TABLE_NOT_FOUND")).is_err()
         );
@@ -731,11 +735,11 @@ mod tests {
     fn version_errors_match_kernel_version_failures() {
         assert!(expected_error_matches(
             &expected_error("DELTA_VERSION_NOT_FOUND"),
-            &KernelError::MissingVersion(2)
+            &KernelError::missing_version(2)
         ));
         assert!(expected_error_matches(
             &expected_error("DELTA_VERSION_NOT_FOUND"),
-            &KernelError::EmptyLog
+            &KernelError::empty_log()
         ));
         assert!(expected_error_matches(
             &expected_error("DELTA_TABLE_RESTORE_VERSION_INVALID"),
@@ -748,11 +752,11 @@ mod tests {
         let expected = expected_error("FAILED_READ_FILE.DBR_FILE_NOT_EXIST");
         assert!(expected_error_matches(
             &expected,
-            &KernelError::FileNotFound("missing.parquet".to_string())
+            &KernelError::file_not_found("missing.parquet")
         ));
         assert!(!expected_error_matches(
             &expected,
-            &KernelError::ObjectStore(delta_kernel::object_store::Error::Generic {
+            &KernelError::from(delta_kernel::object_store::Error::Generic {
                 store: "test",
                 source: Box::new(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
@@ -770,7 +774,7 @@ mod tests {
         ));
         assert!(!expected_error_matches(
             &expected_error("DELTA_INVALID_PROTOCOL_VERSION"),
-            &KernelError::Arrow(delta_kernel::arrow::error::ArrowError::JsonError(
+            &KernelError::from(delta_kernel::arrow::error::ArrowError::JsonError(
                 "metadata decode failed".to_string()
             ))
         ));

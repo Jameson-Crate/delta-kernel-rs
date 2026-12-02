@@ -82,7 +82,7 @@ pub(super) fn create_sidecar_action_batch(
                     // We explicitly fill it with `Scalar::Null` here, since
                     // `StructData::try_new` requires one value per schema field.
                     SIDECAR_SCHEMA_TAGS => Ok(Scalar::Null(field.data_type().clone())),
-                    other => Err(KernelError::CheckpointWrite(format!(
+                    other => Err(KernelError::checkpoint_write(format!(
                         "Unexpected sidecar field: {other}"
                     ))),
                 })

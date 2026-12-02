@@ -9,7 +9,7 @@ use delta_kernel::object_store::path::Path;
 use delta_kernel::scan::StatsOptions;
 use delta_kernel::{
     CancellationToken as _, CancellationTokenRef, Engine, Error, FileMeta, FileSlice, KernelError,
-    KernelResult, KernelResultIterator, Snapshot, StorageHandler,
+    KernelErrorCondition, KernelResult, KernelResultIterator, Snapshot, StorageHandler,
 };
 use rstest::rstest;
 use test_utils::delta_kernel_default_engine::DefaultEngineBuilder;
@@ -82,7 +82,13 @@ async fn precancelled_snapshot_reader_yields_cancelled() -> delta_kernel::Result
         .reader()
         .with_cancellation_token(token)
         .get_app_id_version("missing-app", &engine);
-    assert!(matches!(result, Err(KernelError::Cancelled)));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::Cancelled
+        )
+    ));
     assert_eq!(
         snapshot
             .reader()
@@ -97,13 +103,19 @@ fn assert_cancelled<I: Iterator<Item = delta_kernel::Result<delta_kernel::scan::
     result: delta_kernel::Result<I>,
 ) {
     match result {
-        Err(Error::Kernel(KernelError::Cancelled)) => {}
+        Err(Error::Kernel(error))
+            if matches!(error.condition(), KernelErrorCondition::Cancelled) => {}
         Err(other) => panic!("expected Cancelled, got {other:?}"),
         Ok(mut iter) => {
             assert!(
                 matches!(
-                    iter.next(),
-                    Some(Err(Error::Kernel(KernelError::Cancelled)))
+                    &(iter.next()),
+                    Some(Err(Error::Kernel(
+                                        kernel_error
+                                    ))) if matches!(
+                        kernel_error.condition(),
+                        KernelErrorCondition::Cancelled
+                    )
                 ),
                 "cancelled scan must yield Err(Cancelled), never an Ok batch or bare None"
             );
@@ -157,8 +169,13 @@ async fn mid_stream_cancellation_yields_cancelled() -> delta_kernel::Result<()> 
     token.cancel();
 
     assert!(matches!(
-        iter.next(),
-        Some(Err(Error::Kernel(KernelError::Cancelled)))
+        &(iter.next()),
+        Some(Err(Error::Kernel(
+            kernel_error
+        ))) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::Cancelled
+        )
     ));
     Ok(())
 }
@@ -289,7 +306,13 @@ async fn parallel_scan_metadata_errors_when_token_set() -> delta_kernel::Result<
 
     let result = scan.parallel_scan_metadata(engine);
     assert!(
-        matches!(result, Err(KernelError::Unsupported(_))),
+        matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Unsupported(_)
+            )
+        ),
         "parallel_scan_metadata must reject a cancellation token"
     );
     Ok(())
@@ -309,10 +332,15 @@ async fn precancelled_snapshot_build_yields_cancelled() -> KernelResult<()> {
 
     assert!(
         matches!(
-            result,
-            Err(delta_kernel::Error::Kernel(KernelError::Cancelled))
+            &(result),
+            Err(delta_kernel::Error::Kernel(
+                kernel_error
+            )) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
         ),
-        "a cancelled snapshot build must surface KernelError::Cancelled"
+        "a cancelled snapshot build must surface delta_kernel::KernelErrorCondition::Cancelled"
     );
     Ok(())
 }
@@ -418,8 +446,13 @@ async fn snapshot_build_cancelled_during_listing() -> KernelResult<()> {
         .build(&engine);
     assert!(
         matches!(
-            result,
-            Err(delta_kernel::Error::Kernel(KernelError::Cancelled))
+            &(result),
+            Err(delta_kernel::Error::Kernel(
+                kernel_error
+            )) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
         ),
         "cancellation during listing must surface from build()"
     );
@@ -443,10 +476,15 @@ async fn precancelled_incremental_snapshot_build_yields_cancelled() -> delta_ker
 
     assert!(
         matches!(
-            result,
-            Err(delta_kernel::Error::Kernel(KernelError::Cancelled))
+            &(result),
+            Err(delta_kernel::Error::Kernel(
+                kernel_error
+            )) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
         ),
-        "a cancelled incremental snapshot build must surface KernelError::Cancelled"
+        "a cancelled incremental snapshot build must surface delta_kernel::KernelErrorCondition::Cancelled"
     );
     Ok(())
 }

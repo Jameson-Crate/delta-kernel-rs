@@ -29,7 +29,7 @@ use crate::unit_test_utils::{MockProtocolBuilder, MockTableConfigurationBuilder}
 use crate::unit_test_utils::{
     adaptive_metadata_table_configuration, test_schema_flat_with_column_mapping,
 };
-use crate::{Engine as _, Error, KernelResult};
+use crate::{Engine as _, Error, KernelErrorCondition, KernelResult};
 
 #[rstest]
 #[case::raw_stats(
@@ -222,8 +222,11 @@ fn compaction_rejects_unsupported_features(#[case] config: TableConfiguration) -
     )?;
     let snapshot = Snapshot::new(snapshot.log_segment().clone(), config)?;
     assert!(matches!(
-        snapshot.compact_log(&engine, 0, 1),
-        Err(Error::Kernel(KernelError::Unsupported(_)))
+        &(snapshot.compact_log(&engine, 0, 1)),
+        Err(Error::Kernel(kernel_error)) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::Unsupported(_)
+        )
     ));
     let path = ParsedLogPath::new_log_compaction(snapshot.table_root(), 0, 1)?.location;
     assert!(engine.storage_handler().head(&path).is_err());
@@ -253,8 +256,8 @@ fn compaction_input_failure_does_not_publish(#[values(false, true)] corrupt: boo
     })?;
     match snapshot.compact_log(&engine, 0, 3).unwrap_err() {
         Error::Kernel(error) if corrupt => assert!(matches!(
-            error.without_backtrace(),
-            KernelError::Arrow(ArrowError::JsonError(_))
+            error.condition(),
+            KernelErrorCondition::Arrow(ArrowError::JsonError(_))
         )),
         Error::Delta(error) if !corrupt => {
             assert_eq!(error.name(), "DELTA_TRUNCATED_TRANSACTION_LOG");
@@ -278,7 +281,7 @@ fn compaction_maps_missing_file_errors(
     impl PlanExecutor for MissingFileExecutor {
         fn execute_op(&self, op: Operation) -> KernelResult<PlanResult> {
             assert!(matches!(op, Operation::QueryPlan(_)));
-            let error = KernelError::FileNotFound(self.path.clone()).with_backtrace();
+            let error = KernelError::file_not_found(self.path.clone()).with_backtrace();
             if self.lazy {
                 Ok(PlanResult::Data(Box::new(std::iter::once(Err(error)))))
             } else {
@@ -320,7 +323,10 @@ fn compaction_maps_missing_file_errors(
         .unwrap()
         .downcast_ref::<KernelError>()
         .unwrap();
-    assert!(matches!(original.without_backtrace(), KernelError::FileNotFound(p) if p == &path));
+    assert!(matches!(
+        original.condition(),
+        KernelErrorCondition::FileNotFound(p) if p == &path
+    ));
     assert!(
         original
             .to_string()
@@ -473,7 +479,13 @@ async fn compaction_validates_published_interval(
     }
     let error = result.unwrap_err();
     if staged_interval {
-        assert!(matches!(error, Error::Kernel(KernelError::Unsupported(_))));
+        assert!(matches!(
+            &(error),
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Unsupported(_)
+            )
+        ));
     } else if missing.is_empty() {
         assert!(matches!(error, Error::Kernel(_)));
     } else {

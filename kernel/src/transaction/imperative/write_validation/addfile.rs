@@ -174,6 +174,7 @@ mod tests {
     use test_utils::replace_column;
 
     use super::*;
+    use crate::KernelErrorCondition;
     use crate::arrow::array::Int64Array;
     use crate::arrow::record_batch::RecordBatch;
     use crate::engine::arrow_data::ArrowEngineData;
@@ -417,7 +418,7 @@ mod tests {
             .collect();
         let error = validate_add_files_unique(physical_partition_columns, &adds)
             .expect_err("invalid partition values should be rejected");
-        let KernelError::InvalidPartitionValues(message) = error else {
+        let KernelErrorCondition::InvalidPartitionValues(message) = (error).condition() else {
             panic!("expected InvalidPartitionValues, got {error:?}");
         };
         assert!(

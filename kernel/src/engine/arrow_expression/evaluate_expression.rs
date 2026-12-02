@@ -305,7 +305,7 @@ pub fn evaluate_expression(
         (Struct(fields, nullability), Some(DataType::Struct(output_schema))) => {
             evaluate_struct_expression(fields, batch, output_schema, nullability.as_ref())
         }
-        (Struct(..), dt) => Err(KernelError::Generic(format!(
+        (Struct(..), dt) => Err(KernelError::generic(format!(
             "Struct expression expects a DataType::Struct result, but got {dt:?}"
         ))),
         (StructPatch(patch), Some(DataType::Struct(output_schema))) => {
@@ -430,7 +430,7 @@ pub fn evaluate_expression(
             let result = evaluate_map_to_struct(&map_arr, output_schema, timestamp_timezone)?;
             Ok(Arc::new(result) as ArrayRef)
         }
-        (MapToStruct(_), dt) => Err(KernelError::Generic(format!(
+        (MapToStruct(_), dt) => Err(KernelError::generic(format!(
             "MapToStruct expression requires a DataType::Struct result type, but got {dt:?}"
         ))),
         (Cast(c), result_type) => {
@@ -1307,22 +1307,19 @@ fn parse_partition_scalar(
     }
     match prim {
         PrimitiveType::Date => {
-            let days = Date32Type::parse(raw).ok_or_else(|| {
-                KernelError::ParseError(raw.to_string(), DataType::Primitive(prim.clone()))
-            })?;
+            let days = Date32Type::parse(raw)
+                .ok_or_else(|| KernelError::parse_error(raw, DataType::Primitive(prim.clone())))?;
             return Ok(Some(Scalar::Date(days)));
         }
         PrimitiveType::Timestamp => {
-            let micros = timestamp_timezone.parse_timestamp(raw).ok_or_else(|| {
-                KernelError::ParseError(raw.to_string(), DataType::Primitive(prim.clone()))
-            })?;
+            let micros = timestamp_timezone
+                .parse_timestamp(raw)
+                .ok_or_else(|| KernelError::parse_error(raw, DataType::Primitive(prim.clone())))?;
             return Ok(Some(Scalar::Timestamp(micros)));
         }
         PrimitiveType::TimestampNtz => {
             let micros = string_to_datetime(&Utc, raw)
-                .map_err(|_| {
-                    KernelError::ParseError(raw.to_string(), DataType::Primitive(prim.clone()))
-                })?
+                .map_err(|_| KernelError::parse_error(raw, DataType::Primitive(prim.clone())))?
                 .timestamp_micros();
             return Ok(Some(Scalar::TimestampNtz(micros)));
         }
@@ -1471,6 +1468,7 @@ mod tests {
 
     use super::super::expected_timestamp_micros;
     use super::*;
+    use crate::KernelErrorCondition;
     use crate::arrow::array::{
         ArrayData as ArrowArrayData, ArrayRef, BinaryArray, BooleanArray, Date32Array,
         DictionaryArray, Float32Array, Float64Array, Int32Array, Int64Array, LargeStringArray,
@@ -2639,7 +2637,10 @@ mod tests {
         let expr = Expr::unary(UnaryExpressionOp::UriEncodeFileLocation, col!("n"));
         let err = evaluate_expression(&expr, &batch, None).unwrap_err();
         assert!(
-            matches!(err, KernelError::InvalidExpressionEvaluation(_)),
+            matches!(
+                err.condition(),
+                KernelErrorCondition::InvalidExpressionEvaluation(_)
+            ),
             "{err}"
         );
     }
@@ -2655,7 +2656,10 @@ mod tests {
         let expr = Expr::unary(op, col!("s"));
         let err = evaluate_expression(&expr, &batch, Some(&DataType::INTEGER)).unwrap_err();
         assert!(
-            matches!(err, KernelError::InvalidExpressionEvaluation(_)),
+            matches!(
+                err.condition(),
+                KernelErrorCondition::InvalidExpressionEvaluation(_)
+            ),
             "{err}"
         );
     }
@@ -2705,7 +2709,10 @@ mod tests {
                 .unwrap();
         let err = evaluate_predicate(&Pred::has_uri_scheme(col!("n")), &batch, false).unwrap_err();
         assert!(
-            matches!(err, KernelError::InvalidExpressionEvaluation(_)),
+            matches!(
+                err.condition(),
+                KernelErrorCondition::InvalidExpressionEvaluation(_)
+            ),
             "{err}"
         );
     }
@@ -3533,8 +3540,13 @@ mod tests {
     }
 
     fn assert_invalid_expression<T: std::fmt::Debug>(result: &KernelResult<T>) {
-        let is_invalid_expression =
-            matches!(result, Err(KernelError::InvalidExpressionEvaluation(_)));
+        let is_invalid_expression = matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidExpressionEvaluation(_)
+            )
+        );
         assert!(is_invalid_expression, "{result:?}");
     }
 
@@ -4077,20 +4089,26 @@ mod tests {
         }
 
         assert!(matches!(
-            evaluate_map_timestamp_timezone(
-                "not a timestamp",
-                DataType::TIMESTAMP,
-                Some("America/Los_Angeles")
-            ),
-            Err(KernelError::ParseError(..))
+            &(evaluate_map_timestamp_timezone(
+                        "not a timestamp",
+                        DataType::TIMESTAMP,
+                        Some("America/Los_Angeles")
+                    )),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::ParseError(..)
+            )
         ));
         assert!(matches!(
-            evaluate_map_timestamp_timezone(
-                "2024-01-15 12:30:45+02:00 America/New_York",
-                DataType::TIMESTAMP,
-                None,
-            ),
-            Err(KernelError::ParseError(..))
+            &(evaluate_map_timestamp_timezone(
+                        "2024-01-15 12:30:45+02:00 America/New_York",
+                        DataType::TIMESTAMP,
+                        None,
+                    )),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::ParseError(..)
+            )
         ));
     }
 
@@ -5072,8 +5090,8 @@ mod tests {
         let err = cast_column(values, target, CastMode::Strict).unwrap_err();
         assert!(
             matches!(
-                err.without_backtrace(),
-                KernelError::InvalidExpressionEvaluation(_)
+                err.condition(),
+                KernelErrorCondition::InvalidExpressionEvaluation(_)
             ),
             "{err}"
         );

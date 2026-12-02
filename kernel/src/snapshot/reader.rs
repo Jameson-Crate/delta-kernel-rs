@@ -24,9 +24,9 @@ use crate::{CancellationTokenRef, Engine, KernelResult};
 ///
 /// A snapshot hint can omit original commits covered by compaction commits. When a getter needs
 /// those original commits and cannot answer from retained CRC state, it returns
-/// [`OriginalCommitsUnavailable`](crate::KernelError::OriginalCommitsUnavailable). It does not
-/// discover the missing paths. The connector can resolve original commits or load a fresh snapshot
-/// at the same version before retrying; catalog-managed reads must preserve their catalog
+/// [`OriginalCommitsUnavailable`](crate::KernelErrorCondition::OriginalCommitsUnavailable). It does
+/// not discover the missing paths. The connector can resolve original commits or load a fresh
+/// snapshot at the same version before retrying; catalog-managed reads must preserve their catalog
 /// visibility bounds.
 ///
 /// Getters run synchronously and may block on I/O. By default, they use the supplied engine's
@@ -133,9 +133,10 @@ impl<'a> SnapshotReader<'a> {
     ///
     /// Each call replaces the reader's token binding. Passing `None` clears an existing binding.
     ///
-    /// Reads return [`crate::KernelError::Cancelled`] when the engine observes cancellation.
-    /// The original token is forwarded unchanged, and getters remain synchronous. This does not
-    /// affect snapshot construction, scans, or other readers created from the same snapshot.
+    /// Reads return [`crate::KernelErrorCondition::Cancelled`] when the engine observes
+    /// cancellation. The original token is forwarded unchanged, and getters remain synchronous.
+    /// This does not affect snapshot construction, scans, or other readers created from the
+    /// same snapshot.
     ///
     /// This token is passed as the per-call token to cancellation-aware handlers; the engine
     /// decides how it combines with its own cancellation.

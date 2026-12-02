@@ -771,6 +771,7 @@ mod tests {
     use url::Url;
 
     use super::*;
+    use crate::KernelErrorCondition;
     use crate::actions::deletion_vector::DeletionVectorDescriptor;
     use crate::arrow::array::{AsArray, StructArray};
     use crate::arrow::buffer::{BooleanBuffer, NullBuffer};
@@ -957,7 +958,13 @@ mod tests {
             write_and_check_output(&executor.get_scoped(), replacement, expected_rows, &[])?;
         } else {
             let result = executor.execute_op(Operation::QueryPlan(replacement));
-            assert!(matches!(result, Err(KernelError::FileAlreadyExists(_))));
+            assert!(matches!(
+                &(result),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::FileAlreadyExists(_)
+                )
+            ));
             assert_eq!(get_bytes(executor.storage.store(), &path)?, original_bytes);
         }
 
@@ -977,8 +984,11 @@ mod tests {
         executor.storage.put(&path, original.clone(), false)?;
         let plan = write_plan([input], &path, true, false, file_type)?;
         assert!(matches!(
-            executor.execute_op(Operation::QueryPlan(plan)),
-            Err(KernelError::Generic(message)) if message.contains("at least one input row")
+            &(executor.execute_op(Operation::QueryPlan(plan))),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(message) if message.contains("at least one input row")
+            )
         ));
         assert_eq!(get_bytes(executor.storage.store(), &path)?, original);
         Ok(())
@@ -1010,8 +1020,11 @@ mod tests {
         values.schema = schema;
         values.rows = vec![vec![value]];
         assert!(matches!(
-            executor.execute_op(Operation::QueryPlan(plan)),
-            Err(KernelError::Schema(_))
+            &(executor.execute_op(Operation::QueryPlan(plan))),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Schema(_)
+            )
         ));
         assert_eq!(get_bytes(executor.storage.store(), &path)?, original);
         Ok(())
@@ -1192,7 +1205,13 @@ mod tests {
                 .with_stats_agg([StatsAgg::new("peak", Agg::max(column_name!("score")))]),
         );
         if different_metadata {
-            assert!(matches!(write, Err(KernelError::Schema(_))));
+            assert!(matches!(
+                &(write),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Schema(_)
+                )
+            ));
             assert!(executor.storage.head(&path).is_err());
         } else {
             let expected_stats = &[

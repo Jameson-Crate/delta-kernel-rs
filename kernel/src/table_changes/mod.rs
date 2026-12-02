@@ -583,7 +583,7 @@ mod tests {
         Action, LocalMockTable, assert_result_error_with_message,
         test_schema_flat_with_column_mapping,
     };
-    use crate::{Engine, Error, FileMeta, FileSlice, KernelError, StorageHandler};
+    use crate::{Engine, Error, FileMeta, FileSlice, KernelErrorCondition, StorageHandler};
 
     fn listing_test_schema() -> Arc<StructType> {
         schema_ref! {
@@ -700,8 +700,11 @@ mod tests {
             .expect("expected change data feed to be unsupported");
         // THEN: the disabled-CDF failure at version 1 is preserved.
         assert!(matches!(
-            error,
-            Error::Kernel(KernelError::ChangeDataFeedUnsupported(1))
+            &(error),
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::ChangeDataFeedUnsupported(1)
+            )
         ));
     }
 
@@ -734,8 +737,13 @@ mod tests {
                 end_version.into(),
             );
             assert!(matches!(
-                res,
-                Err(Error::Kernel(KernelError::ChangeDataFeedUnsupported(_)))
+                &(res),
+                Err(Error::Kernel(
+                                kernel_error
+                            )) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::ChangeDataFeedUnsupported(_)
+                )
             ))
         }
     }
@@ -749,8 +757,11 @@ mod tests {
         // A field in the schema goes from being nullable to non-nullable
         let table_changes_res = TableChanges::try_new(url, engine.as_ref(), 3, Some(4));
         assert!(matches!(
-            table_changes_res,
-            Err(Error::Kernel(KernelError::Generic(msg))) if msg == expected_msg
+            &(table_changes_res),
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(msg) if msg == expected_msg
+            )
         ));
     }
 
@@ -802,8 +813,13 @@ mod tests {
         };
         let result = TableChanges::try_new(table_root, &SyncEngine::new(), 0, Some(1));
         assert!(matches!(
-            result,
-            Err(Error::Kernel(KernelError::InvalidTableLocation(_)))
+            &(result),
+            Err(Error::Kernel(
+                        kernel_error
+                    )) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidTableLocation(_)
+            )
         ));
     }
 
@@ -826,7 +842,13 @@ mod tests {
         );
         let res = table_changes.scan_file_listing(engine, TableChangesListingMode::AllChanges);
         assert!(
-            matches!(res, Err(Error::Kernel(KernelError::Unsupported(_)))),
+            matches!(
+                &(res),
+                Err(Error::Kernel(kernel_error)) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Unsupported(_)
+                )
+            ),
             "scan_file_listing on a cdc-file TableChanges must return an unsupported error"
         );
     }
@@ -870,8 +892,11 @@ mod tests {
             matches!(
                 &res,
                 Err(Error::Kernel(
-                    KernelError::RowTrackingChangeFeedUnsupported(_)
-                ))
+                                kernel_error
+                            )) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::RowTrackingChangeFeedUnsupported(_)
+                )
             ),
             "expected a row-tracking-disabled error, got {res:?}"
         );
@@ -924,8 +949,11 @@ mod tests {
             matches!(
                 &res,
                 Err(Error::Kernel(
-                    KernelError::ChangeDataFeedIncompatibleSchema(_, _)
-                ))
+                                kernel_error
+                            )) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::ChangeDataFeedIncompatibleSchema(_, _)
+                )
             ),
             "expected an incompatible start schema to be rejected, got {res:?}"
         );
@@ -1247,8 +1275,8 @@ mod error_tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::DeltaErrorCondition;
     use crate::engine::sync::SyncEngine;
+    use crate::{DeltaErrorCondition, KernelErrorCondition};
 
     #[rstest]
     #[case(CdfMode::ChangeDataFeed)]
@@ -1276,9 +1304,12 @@ mod error_tests {
                 .collect::<Vec<_>>(),
             [("start", "4"), ("end", "2")]
         );
-        assert!(
-            matches!(error.source().unwrap().downcast_ref::<KernelError>(),
-            Some(KernelError::Generic(message)) if message.contains("start_version"))
-        );
+        assert!(matches!(
+            &(error.source().unwrap().downcast_ref::<KernelError>()),
+            Some(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(message) if message.contains("start_version")
+            )
+        ));
     }
 }

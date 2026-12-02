@@ -26,7 +26,8 @@ use delta_kernel::transaction::data_layout::DataLayout;
 use delta_kernel::transaction::{UpdateTableOperation, UpdateTableTransactionBuilder};
 use delta_kernel::{
     Engine, EngineData, FileDataReadResultIterator, FileMeta, FileSize, FileStats, KernelError,
-    KernelResult, KernelResultIterator, ParquetFooter, ParquetHandler, PredicateRef, Version,
+    KernelErrorCondition, KernelResult, KernelResultIterator, ParquetFooter, ParquetHandler,
+    PredicateRef, Version,
 };
 use rstest::rstest;
 use test_utils::delta_kernel_default_engine::executor::TaskExecutor;
@@ -688,10 +689,13 @@ async fn test_post_commit_crc_metadata_only_custom_op_makes_file_stats_indetermi
     let crc_v2 = snapshot_v2.crc_at_version().unwrap();
     assert!(crc_v2.file_stats_state().is_indeterminate());
     assert!(matches!(
-        snapshot_v2.write_checksum(engine.as_ref()),
+        &(snapshot_v2.write_checksum(engine.as_ref())),
         Err(delta_kernel::Error::Kernel(
-            KernelError::ChecksumWriteUnsupported(_)
-        ))
+                kernel_error
+            )) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::ChecksumWriteUnsupported(_)
+        )
     ));
 
     let fresh = Snapshot::builder_for(&table_path).build(engine.as_ref())?;
@@ -1255,7 +1259,7 @@ async fn test_write_checksum_from_checkpoint_ict_enabled_but_commit_unreadable_p
     // The failure is the propagated ICT read error, not a laundered `ChecksumWriteUnsupported`.
     assert!(matches!(
         fresh.write_checksum(engine.as_ref()),
-        Err(e) if !matches!(e, delta_kernel::Error::Kernel(delta_kernel::KernelError::ChecksumWriteUnsupported(_)))
+        Err(e) if !matches!(&(e), delta_kernel::Error::Kernel(kernel_error) if matches!(kernel_error.condition(), KernelErrorCondition::ChecksumWriteUnsupported(_)))
     ));
     let elapsed = start.elapsed();
 

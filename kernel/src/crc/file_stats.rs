@@ -335,7 +335,7 @@ impl RowVisitor for FileStatsVisitor<'_, '_> {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == 1,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of FileStatsVisitor getters: {}",
                 getters.len()
             ))

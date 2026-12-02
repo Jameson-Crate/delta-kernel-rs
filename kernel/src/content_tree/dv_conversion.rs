@@ -50,9 +50,8 @@ pub(crate) fn extract_deletion_vector_content(
             dv.path_or_inline_dv.clone()
         }
         DeletionVectorStorageType::Inline => {
-            return Err(KernelError::DeletionVector(
-                "Inline deletion vectors are not supported. They must be persisted first."
-                    .to_string(),
+            return Err(KernelError::deletion_vector(
+                "Inline deletion vectors are not supported. They must be persisted first.",
             ));
         }
     };
@@ -200,7 +199,7 @@ impl AddDeletionVectorColumns {
             )));
         }
         let invalid = |message: String| {
-            KernelError::DeletionVector(format!("Deletion vector '{location}' {message}"))
+            KernelError::deletion_vector(format!("Deletion vector '{location}' {message}"))
         };
         // The descriptor's strict casts reject values too large for its i32 fields, but not
         // negative ones.

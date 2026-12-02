@@ -224,7 +224,7 @@ pub(super) fn get_bytes(
 /// For `file://` URLs the parent directory is created if missing (matching the local FS
 /// behavior callers expect; `LocalFileSystem::put` itself does not create parents). When
 /// `overwrite` is false, an existing file at `location` produces
-/// [`KernelError::FileAlreadyExists`].
+/// [`crate::KernelErrorCondition::FileAlreadyExists`].
 pub(super) fn put_bytes(
     default_store: Option<&Arc<DynObjectStore>>,
     location: &Url,
@@ -250,7 +250,7 @@ pub(super) fn put_bytes(
     futures::executor::block_on(store.put_opts(&object_path, data.into(), opts)).map_err(|e| {
         match e {
             crate::object_store::Error::AlreadyExists { .. } => {
-                KernelError::FileAlreadyExists(location.to_string())
+                KernelError::file_already_exists(location)
             }
             other => KernelError::generic(other.to_string()),
         }

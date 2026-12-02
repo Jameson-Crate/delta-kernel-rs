@@ -37,8 +37,8 @@ use crate::struct_patch::{ProjectionStructPatchBuilder, project_struct_preservin
 use crate::table_features::ColumnMappingMode;
 use crate::utils::{FoldWithOption as _, require};
 use crate::{
-    Engine, Error, ExpressionEvaluator, KernelError, KernelResult, KernelResultIterator, Result,
-    ResultIterator,
+    Engine, Error, ExpressionEvaluator, KernelError, KernelErrorCondition, KernelResult,
+    KernelResultIterator, Result, ResultIterator,
 };
 
 /// Read-time stats toggles consumed by [`ScanLogReplayProcessor`].
@@ -159,9 +159,9 @@ pub struct SerializableScanState {
 /// - Action Deduplication: Leverages the [`FileActionDeduplicator`] to ensure that for each unique
 ///   file (identified by its path and deletion vector unique ID), only the latest valid Add action
 ///   is processed.
-/// - Parse-error fallback: If transformation and data skipping return [`KernelError::ParseError`],
-///   deduplicates the raw batch first, then retries transformation and data skipping on the
-///   surviving actions.
+/// - Parse-error fallback: If transformation and data skipping return
+///   [`crate::KernelErrorCondition::ParseError`], deduplicates the raw batch first, then retries
+///   transformation and data skipping on the surviving actions.
 /// - Row StructPatch passthrough: Any user-provided row-level transformation expressions (e.g.
 ///   those derived from projection or filters) are preserved and passed through to the engine,
 ///   which applies them as part of its scan execution logic.
@@ -489,8 +489,8 @@ impl ScanLogReplayProcessor {
         state: SerializableScanState,
     ) -> KernelResult<Self> {
         // Deserialize internal state from json
-        let internal_state: InternalScanState = serde_json::from_slice(&state.internal_state_blob)
-            .map_err(KernelError::MalformedJson)?;
+        let internal_state: InternalScanState =
+            serde_json::from_slice(&state.internal_state_blob).map_err(KernelError::from)?;
         if let Some(schemas) = &internal_state.physical_stats_schemas {
             schemas.validate()?;
         }
@@ -748,7 +748,7 @@ impl<'a, D: Deduplicator> AddRemoveDedupVisitor<'a, D> {
                 )
                 .inspect_err(|error| {
                     self.partition_parse_failed =
-                        matches!(error.without_backtrace(), KernelError::ParseError(..));
+                        matches!(error.condition(), KernelErrorCondition::ParseError(..));
                 })?
             }
             _ => Default::default(),
@@ -830,7 +830,7 @@ impl<D: Deduplicator> RowVisitor for AddRemoveDedupVisitor<'_, D> {
         let expected_getters = if is_log_batch { 12 } else { 8 };
         require!(
             getters.len() == expected_getters,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of AddRemoveDedupVisitor getters: {}",
                 getters.len()
             ))
@@ -1106,7 +1106,7 @@ impl ParallelLogReplayProcessor for ScanLogReplayProcessor {
                 Ok((transformed_actions, pre_dedup_selection)) => {
                     (Ok(transformed_actions), pre_dedup_selection)
                 }
-                Err(err) if matches!(err.without_backtrace(), KernelError::ParseError(..)) => {
+                Err(err) if matches!(err.condition(), KernelErrorCondition::ParseError(..)) => {
                     should_retry_transform_and_data_skip = true;
                     (Err(err), vec![true; actions.len()])
                 }
@@ -1222,7 +1222,7 @@ impl ScanLogReplayProcessor {
                 Ok((transformed_actions, pre_dedup_selection)) => {
                     (Ok(transformed_actions), pre_dedup_selection)
                 }
-                Err(err) if matches!(err.without_backtrace(), KernelError::ParseError(..)) => {
+                Err(err) if matches!(err.condition(), KernelErrorCondition::ParseError(..)) => {
                     should_retry_transform_and_data_skip = true;
                     (Err(err), vec![true; actions.len()])
                 }
@@ -1398,7 +1398,7 @@ mod tests {
     use crate::unit_test_utils::{assert_result_error_with_message, string_array_to_engine_data};
     use crate::{
         DeltaErrorCondition, Engine, EngineData, Error, Expression as Expr, ExpressionEvaluator,
-        ExpressionRef, KernelError, KernelResult, Result,
+        ExpressionRef, KernelError, KernelErrorCondition, KernelResult, Result,
     };
 
     /// Test evaluator that fails once before delegating, exposing both timed transform attempts.
@@ -1413,10 +1413,7 @@ mod tests {
         fn evaluate(&self, batch: &dyn EngineData) -> KernelResult<Box<dyn EngineData>> {
             std::thread::sleep(self.delay);
             if self.calls.fetch_add(1, Ordering::Relaxed) == 0 {
-                Err(KernelError::ParseError(
-                    "retry".to_string(),
-                    DataType::STRING,
-                ))
+                Err(KernelError::parse_error("retry", DataType::STRING))
             } else {
                 self.inner.evaluate(batch)
             }
@@ -1668,9 +1665,10 @@ mod tests {
                 .unwrap()
                 .downcast_ref::<KernelError>()
                 .unwrap();
-            assert!(
-                matches!(source.without_backtrace(), KernelError::ParseError(value, DataType::Primitive(_)) if value == raw)
-            );
+            assert!(matches!(
+                source.condition(),
+                KernelErrorCondition::ParseError(value, DataType::Primitive(_)) if value == raw
+            ));
         }
     }
 

@@ -178,7 +178,7 @@ fn validate_metadata_columns<'a>(
     for metadata_column in logical_schema.metadata_columns() {
         // Ensure we don't have a metadata column with same name as a partition column
         if partition_columns.contains(metadata_column.name()) {
-            return Err(KernelError::Schema(format!(
+            return Err(KernelError::schema(format!(
                 "Metadata column names must not match partition columns: {}",
                 metadata_column.name()
             )));
@@ -518,7 +518,7 @@ impl StateInfo {
                         if !logical_field.is_metadata_column()
                             && metadata_info.metadata_field_names.contains(&physical_name)
                         {
-                            return Err(Error::Kernel(KernelError::Schema(format!(
+                            return Err(Error::Kernel(KernelError::schema(format!(
                                 "Metadata column names must not match physical columns, but logical column '{}' has physical name '{}'",
                                 logical_field.name(),
                                 physical_name,

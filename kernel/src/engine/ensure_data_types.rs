@@ -236,7 +236,7 @@ impl EnsureDataTypes {
         if matches!(self.mode, ValidationMode::Full)
             && kernel_field_is_nullable != arrow_field_is_nullable
         {
-            Err(KernelError::Generic(format!(
+            Err(KernelError::generic(format!(
                 "{desc} has nullability {kernel_field_is_nullable} in kernel and {arrow_field_is_nullable} in arrow",
             )))
         } else {
@@ -257,7 +257,7 @@ impl EnsureDataTypes {
         if matches!(self.mode, ValidationMode::Full)
             && !metadata_eq(&kernel_field.metadata, arrow_field.metadata())
         {
-            Err(KernelError::Generic(format!(
+            Err(KernelError::generic(format!(
                 "Field {} has metadata {:?} in kernel and {:?} in arrow",
                 kernel_field.name,
                 kernel_field.metadata,

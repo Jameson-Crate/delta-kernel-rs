@@ -227,10 +227,12 @@ impl DeltaError {
     /// [`StdError::source`]. Such sources can only be borrowed, so they cannot be extracted.
     ///
     /// ```
-    /// use delta_kernel::{DeltaError, KernelError};
+    /// use delta_kernel::{DeltaError, KernelError, KernelErrorCondition};
     ///
-    /// let error = DeltaError::path_does_not_exist("table", Some(Box::new(KernelError::EmptyLog)));
-    /// assert!(matches!(error.try_into_kernel_error(), Ok(KernelError::EmptyLog)));
+    /// let cause = KernelError::empty_log();
+    /// let error = DeltaError::path_does_not_exist("table", Some(Box::new(cause)));
+    /// let kernel = error.try_into_kernel_error().unwrap();
+    /// assert!(matches!(kernel.condition(), KernelErrorCondition::EmptyLog));
     ///
     /// let error = DeltaError::path_does_not_exist("table", None);
     /// let original = error.try_into_kernel_error().unwrap_err();
@@ -581,7 +583,9 @@ mod tests {
     use super::{DeltaError, DeltaErrorParameter, render_template};
     use crate::schema::{DataType, StructType};
     use crate::table_features::ColumnMappingMode;
-    use crate::{BoxedError, DeltaErrorCondition, Error, KernelError, Result};
+    use crate::{
+        BoxedError, DeltaErrorCondition, Error, KernelError, KernelErrorCondition, Result,
+    };
 
     #[derive(Debug, thiserror::Error)]
     #[error("opaque context")]
@@ -596,14 +600,11 @@ mod tests {
         // in a Delta error and additional layers of nested Delta errors and diagnostic contexts.
         let payload = String::from("retained payload");
         let original_payload = payload.as_ptr();
-        let kernel = KernelError::Generic(payload);
+        let kernel = KernelError::from(KernelErrorCondition::Generic(payload));
         let backtrace = Box::new(Backtrace::force_capture());
         let original_backtrace = std::ptr::from_ref(backtrace.as_ref());
         let kernel = if backtraced {
-            KernelError::Backtraced {
-                source: Box::new(kernel),
-                backtrace,
-            }
+            (kernel).with_test_backtrace(backtrace)
         } else {
             kernel
         };
@@ -618,25 +619,26 @@ mod tests {
 
         // THEN: the payload and optional backtrace retain their original allocations, and an
         // error without a backtrace does not acquire a backtrace wrapper during extraction.
-        let KernelError::Generic(payload) = kernel.without_backtrace() else {
+        let KernelErrorCondition::Generic(payload) = kernel.condition() else {
             panic!("expected retained payload");
         };
         assert_eq!(payload, "retained payload");
         assert_eq!(payload.as_ptr(), original_payload);
         if backtraced {
-            let KernelError::Backtraced { backtrace, .. } = kernel else {
-                panic!("expected retained backtrace");
-            };
-            assert!(std::ptr::eq(backtrace.as_ref(), original_backtrace));
+            let backtrace = kernel.backtrace().expect("expected retained backtrace");
+            assert!(std::ptr::eq(backtrace, original_backtrace));
         } else {
-            assert!(matches!(kernel, KernelError::Generic(_)));
+            assert!(matches!(
+                kernel.condition(),
+                KernelErrorCondition::Generic(_)
+            ));
         }
     }
 
     #[rstest]
     #[case::no_source(None)]
     #[case::foreign_source(Some(Box::new(io::Error::other("foreign cause")) as BoxedError))]
-    #[case::opaque_kernel(Some(Box::new(OpaqueContext(Box::new(KernelError::EmptyLog))) as BoxedError))]
+    #[case::opaque_kernel(Some(Box::new(OpaqueContext(Box::new(KernelError::empty_log()))) as BoxedError))]
     #[case::empty_nested_delta(Some(Box::new(DeltaError::invalid_version(-1, None)) as BoxedError))]
     fn failed_extraction_preserves_original_error(
         #[case] source: Option<BoxedError>,
@@ -695,10 +697,10 @@ mod tests {
         let expected = make_error(None);
         let source: Option<BoxedError> = match source_kind {
             0 => None,
-            1 => Some(Box::new(KernelError::Backtraced {
-                source: Box::new(KernelError::generic("original scan cause")),
-                backtrace: Box::new(std::backtrace::Backtrace::capture()),
-            })),
+            1 => Some(Box::new(
+                (KernelError::generic("original scan cause"))
+                    .with_test_backtrace(Box::new(std::backtrace::Backtrace::capture())),
+            )),
             _ => Some(Box::new(std::io::Error::other("original foreign cause"))),
         };
         // WHEN: the condition constructor receives the selected source.
@@ -714,9 +716,9 @@ mod tests {
                 .unwrap()
                 .downcast_ref::<KernelError>()
                 .unwrap();
-            assert!(matches!(source, KernelError::Backtraced { .. }));
+            assert!(source.backtrace().is_some());
             assert_eq!(
-                source.without_backtrace().to_string(),
+                source.condition().to_string(),
                 "Generic delta kernel error: original scan cause"
             );
         } else if source_kind == 2 {
@@ -765,8 +767,11 @@ mod tests {
         assert_eq!(error.message(), without_source.message());
         match source_kind {
             "kernel" => assert!(matches!(
-                error.source().unwrap().downcast_ref::<KernelError>(),
-                Some(KernelError::Generic(message)) if message == "original cause"
+                &(error.source().unwrap().downcast_ref::<KernelError>()),
+                Some(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Generic(message) if message == "original cause"
+                )
             )),
             "io" => assert_eq!(
                 error

@@ -43,7 +43,8 @@ impl DvInfo {
     /// Returns the number of rows the deletion vector removes, or `None` if there is no deletion
     /// vector. This reads the descriptor metadata without loading the deletion vector.
     ///
-    /// Returns [`KernelError::DeletionVector`] if the stored cardinality is negative.
+    /// Returns [`crate::KernelErrorCondition::DeletionVector`] if the stored cardinality is
+    /// negative.
     pub fn cardinality(&self) -> KernelResult<Option<u64>> {
         self.deletion_vector
             .as_ref()
@@ -197,7 +198,7 @@ impl<T> FilteredRowVisitor for ScanFileVisitor<'_, T> {
     ) -> KernelResult<()> {
         require!(
             getters.len() == 14,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of ScanFileVisitor getters: {}",
                 getters.len()
             ))
@@ -244,7 +245,7 @@ impl<T> FilteredRowVisitor for ScanFileVisitor<'_, T> {
 mod tests {
     use rstest::rstest;
 
-    use crate::KernelError;
+    use crate::KernelErrorCondition;
     use crate::actions::deletion_vector::{DeletionVectorDescriptor, DeletionVectorStorageType};
     use crate::scan::COMMIT_READ_SCHEMA;
     use crate::scan::state::{DvInfo, ScanFile};
@@ -263,7 +264,10 @@ mod tests {
         });
 
         let error = dv_info.cardinality().unwrap_err();
-        assert!(matches!(&error, KernelError::DeletionVector(_)), "{error}");
+        assert!(
+            matches!(&error.condition(), KernelErrorCondition::DeletionVector(_)),
+            "{error}"
+        );
         assert_eq!(
             error.to_string(),
             "Deletion Vector error: cardinality must be non-negative"

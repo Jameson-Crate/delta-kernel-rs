@@ -364,6 +364,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::KernelErrorCondition;
     use crate::arrow::array::{
         BooleanArray, Float32Array, Float64Array, Int8Array, Int16Array, Int32Array, Int64Array,
         LargeBinaryArray, LargeStringArray, ListArray, ListBuilder, PrimitiveArray, StringBuilder,
@@ -586,7 +587,10 @@ mod tests {
             .unwrap()
             .visit_with(&mut visitor)
             .expect_err("a null element struct cannot be visited");
-        assert!(matches!(err, KernelError::InvalidStructData(_)));
+        assert!(matches!(
+            err.condition(),
+            KernelErrorCondition::InvalidStructData(_)
+        ));
     }
 
     #[test]

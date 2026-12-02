@@ -232,8 +232,8 @@ fn commit_range_builder_build_impl(
     } else if let Some(max_catalog_version) = builder.max_catalog_version {
         kernel_builder = kernel_builder.with_log_tail(builder.log_tail, max_catalog_version);
     } else {
-        return Err(KernelError::MaxCatalogVersion(
-            "Max catalog version is required when providing a log tail.".to_string(),
+        return Err(KernelError::max_catalog_version(
+            "Max catalog version is required when providing a log tail.",
         ));
     }
     let range = kernel_builder.build(engine.as_ref())?;

@@ -9,8 +9,8 @@ use delta_kernel::committer::{
 #[cfg(feature = "declarative-plans")]
 use delta_kernel::plans::{RelationRef, ScopedPlanExecutor};
 use delta_kernel::{
-    Engine, FileMeta, FilteredEngineData, KernelError as DeltaError, KernelResult,
-    KernelResultIterator,
+    Engine, FileMeta, FilteredEngineData, KernelError as DeltaError, KernelErrorCondition,
+    KernelResult, KernelResultIterator,
 };
 use tracing::{debug, info};
 use unity_catalog_delta_client_api::{
@@ -160,7 +160,12 @@ impl<C: UpdateTableClient> UCCommitter<C> {
                 );
                 Ok(CommitResponse::Committed { file_meta })
             }
-            Err(DeltaError::FileAlreadyExists(_)) => {
+            Err(error)
+                if matches!(
+                    error.condition(),
+                    KernelErrorCondition::FileAlreadyExists(_)
+                ) =>
+            {
                 info!("version 0 commit conflict: commit file already exists");
                 Ok(CommitResponse::Conflict { version: 0 })
             }
@@ -243,7 +248,7 @@ impl<C: UpdateTableClient> UCCommitter<C> {
             }),
             // TODO(#2970): classify version conflicts as CommitResponse::Conflict so the
             // transaction layer can rebase/retry, instead of collapsing every error to Generic.
-            Err(e) => Err(DeltaError::Generic(format!("UC update_table error: {e}"))),
+            Err(e) => Err(DeltaError::generic(format!("UC update_table error: {e}"))),
         }
     }
 }
@@ -313,7 +318,11 @@ impl<C: UpdateTableClient + 'static> Committer for UCCommitter<C> {
             let dest = catalog_commit.published_location();
             match engine.storage_handler().copy_atomic(src, dest) {
                 Ok(_) => (),
-                Err(DeltaError::FileAlreadyExists(_)) => (),
+                Err(error)
+                    if matches!(
+                        error.condition(),
+                        KernelErrorCondition::FileAlreadyExists(_)
+                    ) => {}
                 Err(e) => return Err(e),
             }
         }

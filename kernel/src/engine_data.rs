@@ -33,7 +33,7 @@ pub struct FilteredEngineData {
 impl FilteredEngineData {
     pub fn try_new(data: Box<dyn EngineData>, selection_vector: Vec<bool>) -> KernelResult<Self> {
         if selection_vector.len() > data.len() {
-            return Err(KernelError::InvalidSelectionVector(format!(
+            return Err(KernelError::invalid_selection_vector(format!(
                 "Selection vector is larger than data length: {} > {}",
                 selection_vector.len(),
                 data.len()
@@ -260,7 +260,7 @@ macro_rules! impl_default_get {
         $(
             fn $name(&'a self, _row_index: usize, field_name: &str) -> KernelResult<Option<$typ>> {
                 debug!("Asked for type {} on {field_name}, but using default error impl.", stringify!($typ));
-                Err(KernelError::UnexpectedColumnType(format!("{field_name} is not of type {}", stringify!($typ))).with_backtrace())
+                Err(KernelError::unexpected_column_type(format!("{field_name} is not of type {}", stringify!($typ))).with_backtrace())
             }
         )*
     };
@@ -330,7 +330,7 @@ pub trait TypedGetData<'a, T> {
     fn get(&'a self, row_index: usize, field_name: &str) -> KernelResult<T> {
         let val = self.get_opt(row_index, field_name)?;
         val.ok_or_else(|| {
-            KernelError::MissingData(format!("Data missing for field {field_name}"))
+            KernelError::missing_data(format!("Data missing for field {field_name}"))
                 .with_backtrace()
         })
     }
@@ -631,7 +631,7 @@ pub trait EngineData: AsAny {
     /// The selection vector may be shorter than the data; rows beyond its end are selected and
     /// must be retained (see [`FilteredEngineData`]). An empty selection vector selects all rows.
     /// A selection vector longer than the data is invalid and must be rejected, e.g. with
-    /// [`KernelError::InvalidSelectionVector`].
+    /// [`crate::KernelErrorCondition::InvalidSelectionVector`].
     fn apply_selection_vector(
         self: Box<Self>,
         selection_vector: Vec<bool>,

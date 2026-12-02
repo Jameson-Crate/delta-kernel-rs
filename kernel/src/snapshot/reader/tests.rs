@@ -12,7 +12,7 @@ use crate::metrics::MetricEvent;
 use crate::unit_test_utils::{
     CapturingReporter, TestCancellationToken, install_thread_local_metrics_reporter,
 };
-use crate::{CancellationTokenRef, KernelError, Snapshot};
+use crate::{CancellationTokenRef, KernelErrorCondition, Snapshot};
 
 /// Independent readers neither inherit a completed build token nor alter another reader's scope.
 #[test]
@@ -34,8 +34,11 @@ fn reader_scopes_are_independent_and_release_their_tokens() {
             Arc::new(TestCancellationToken::default()) as CancellationTokenRef
         );
     assert!(matches!(
-        cancelled.get_app_id_version("my-app", &engine),
-        Err(KernelError::Cancelled)
+        &(cancelled.get_app_id_version("my-app", &engine)),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::Cancelled
+        )
     ));
     assert_eq!(
         independent.get_app_id_version("my-app", &engine).unwrap(),
@@ -72,8 +75,11 @@ fn unscoped_reader_preserves_engine_cancellation() {
         .unwrap();
     let engine = CancellableEngine::new(&engine, Arc::new(TestCancellationToken::cancelled()));
     assert!(matches!(
-        snapshot.reader().get_app_id_version("my-app", &engine),
-        Err(KernelError::Cancelled)
+        &(snapshot.reader().get_app_id_version("my-app", &engine)),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::Cancelled
+        )
     ));
 }
 
@@ -108,8 +114,20 @@ fn reader_crc_cache_respects_completeness(
     let transaction =
         reader.get_app_id_version(if hit { "spark-app-1" } else { "missing" }, &engine);
     if partial && !hit {
-        assert!(matches!(domain, Err(KernelError::Cancelled)));
-        assert!(matches!(transaction, Err(KernelError::Cancelled)));
+        assert!(matches!(
+            &(domain),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
+        ));
+        assert!(matches!(
+            &(transaction),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
+        ));
     } else {
         assert_eq!(domain.unwrap(), hit.then(|| r#"{"key":"value"}"#.into()));
         assert_eq!(transaction.unwrap(), hit.then_some(42));

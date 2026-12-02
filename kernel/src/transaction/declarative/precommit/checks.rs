@@ -8,7 +8,7 @@ use crate::transaction::stats_verifier::{self, column_types_for};
 use crate::{KernelError, KernelResult};
 
 // TODO: Return structured DeltaError conditions for validation failures instead of generic
-// KernelError::InvalidTransactionState messages.
+// crate::KernelErrorCondition::InvalidTransactionState messages.
 
 /// Requires every staged add to have a nonempty path, a non-negative size, and a modification time.
 /// The materialized error contains `path`, `size`, and `modification_time` from a failing row,

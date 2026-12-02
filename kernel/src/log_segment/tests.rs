@@ -59,9 +59,9 @@ use crate::unit_test_utils::{
 #[cfg(feature = "geo-type-in-dev")]
 use crate::unit_test_utils::{geography_type, geometry_type};
 use crate::{
-    EngineData, Error, FileDataReadResultIterator, FileMeta, FileSize, JsonHandler, KernelResult,
-    KernelResultIterator, ParquetFooter, ParquetHandler, Predicate, PredicateRef, Result,
-    RowVisitor, StorageHandler, Version,
+    EngineData, Error, FileDataReadResultIterator, FileMeta, FileSize, JsonHandler,
+    KernelErrorCondition, KernelResult, KernelResultIterator, ParquetFooter, ParquetHandler,
+    Predicate, PredicateRef, Result, RowVisitor, StorageHandler, Version,
 };
 
 /// Processes sidecar files for the given checkpoint batch.
@@ -488,9 +488,8 @@ fn original_stats_require_originals_even_with_compaction_coverage(
     if omit_covered_originals {
         let error = segment.stats().unwrap_err();
         assert!(matches!(
-            error.without_backtrace(),
-            KernelError::OriginalCommitsUnavailable { start_version: 0, end_version }
-                if *end_version == segment.end_version
+            error.condition(),
+            KernelErrorCondition::OriginalCommitsUnavailable { start_version: 0, end_version } if *end_version == segment.end_version
         ));
     } else {
         assert_eq!(
@@ -1246,24 +1245,39 @@ async fn test_non_contiguous_log() {
     let log_segment_res =
         LogSegment::for_table_changes(storage.as_ref(), log_root.clone(), 0, None);
     assert!(matches!(
-        log_segment_res,
-        Err(Error::Kernel(KernelError::MissingVersion(1)))
+        &(log_segment_res),
+        Err(Error::Kernel(kernel_error)) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::MissingVersion(
+                1
+            )
+        )
     ));
 
     let log_segment_res =
         LogSegment::for_table_changes(storage.as_ref(), log_root.clone(), 1, None);
     assert!(matches!(
-        log_segment_res,
-        Err(Error::Kernel(KernelError::StartVersionNotFound {
-            requested: 1,
-            earliest: 2
-        }))
+        &(log_segment_res),
+        Err(Error::Kernel(
+                kernel_error
+            )) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::StartVersionNotFound {
+                    requested: 1,
+                    earliest: 2
+                }
+        )
     ));
 
     let log_segment_res = LogSegment::for_table_changes(storage.as_ref(), log_root, 0, Some(1));
     assert!(matches!(
-        log_segment_res,
-        Err(Error::Kernel(KernelError::MissingVersion(1)))
+        &(log_segment_res),
+        Err(Error::Kernel(kernel_error)) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::MissingVersion(
+                1
+            )
+        )
     ));
 }
 
@@ -1306,8 +1320,10 @@ async fn table_changes_fails_with_larger_start_version_than_end(
         .unwrap()
         .downcast_ref::<KernelError>()
         .unwrap();
-    assert!(matches!(source, KernelError::Generic(message)
-        if message == "Failed to build LogSegment: start_version cannot be greater than end_version"));
+    assert!(matches!(
+        source.condition(),
+        KernelErrorCondition::Generic(message) if message == "Failed to build LogSegment: start_version cannot be greater than end_version"
+    ));
 }
 
 #[test_log::test(rstest::rstest)]
@@ -2275,8 +2291,11 @@ fn try_new_selects_complete_cover_and_preserves_original_guards(
         segment.require_original_commits().unwrap();
     } else {
         assert!(matches!(
-            segment.read_commit_actions(&PanicEngine, LOG_METADATA_SCHEMA.clone()),
-            Err(KernelError::OriginalCommitsUnavailable { .. }),
+            &(segment.read_commit_actions(&PanicEngine, LOG_METADATA_SCHEMA.clone())),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::OriginalCommitsUnavailable { .. }
+            )
         ));
     }
 }
@@ -2734,7 +2753,13 @@ fn test_validate_listed_log_file_out_of_order_compaction_files() {
         None,
         None,
     );
-    assert!(matches!(result, Err(KernelError::InvalidLogSegment(_))));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidLogSegment(_)
+        )
+    ));
 }
 
 #[test]
@@ -2756,7 +2781,13 @@ fn test_validate_listed_log_file_different_multipart_checkpoint_versions() {
         None,
         None,
     );
-    assert!(matches!(result, Err(KernelError::InvalidCheckpoint(_))));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidCheckpoint(_)
+        )
+    ));
 }
 
 #[rstest]
@@ -2790,7 +2821,13 @@ fn test_validate_listed_log_file_invalid_commit_sequence(
         None,
     );
     // THEN: both paths reject the sequence, including original commits beyond an explicit target.
-    assert!(matches!(&result, Err(KernelError::InvalidLogSegment(_))));
+    assert!(matches!(
+        &result,
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidLogSegment(_)
+        )
+    ));
     if let Some(end_version) = end_version {
         assert_result_error_with_message(
             result,
@@ -2805,7 +2842,13 @@ fn test_validate_listed_log_file_invalid_commit_sequence(
 fn test_validate_empty_log_segment(#[case] end_version: Option<Version>) {
     let log_root = Url::parse("file:///_delta_log/").unwrap();
     let result = LogSegment::try_new(LogSegmentFiles::default(), log_root, end_version, None);
-    assert!(matches!(result, Err(KernelError::EmptyLog)));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::EmptyLog
+        )
+    ));
 }
 
 #[test]
@@ -2818,7 +2861,10 @@ fn test_validate_listed_log_file_cached_fields_match_location() {
         ..Default::default()
     })
     .unwrap_err();
-    assert!(matches!(err, KernelError::InvalidLogPath(_)));
+    assert!(matches!(
+        err.condition(),
+        KernelErrorCondition::InvalidLogPath(_)
+    ));
 }
 
 #[test]
@@ -2856,7 +2902,13 @@ fn test_validate_truncated_log_segment_reports_first_missing_version() {
         Some(4),
         None,
     );
-    assert!(matches!(result, Err(KernelError::MissingVersion(3))));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::MissingVersion(3)
+        )
+    ));
 }
 
 #[rstest]
@@ -2879,7 +2931,13 @@ fn test_validate_checkpoint_commit_gap_reports_lowest_missing_version(
         None,
         None,
     );
-    assert!(matches!(result, Err(KernelError::MissingVersion(version)) if version == expected));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::MissingVersion(version) if *version == expected
+        )
+    ));
 }
 
 #[test]
@@ -2956,7 +3014,10 @@ fn test_try_new_crc_rejects_non_crc_path() {
         None,
     )
     .unwrap_err();
-    assert!(matches!(err, KernelError::InvalidLogPath(_)));
+    assert!(matches!(
+        err.condition(),
+        KernelErrorCondition::InvalidLogPath(_)
+    ));
 }
 
 #[test]
@@ -3026,7 +3087,13 @@ fn test_validate_listed_log_file_checkpoint_parts_contains_non_checkpoint() {
         None,
         None,
     );
-    assert!(matches!(result, Err(KernelError::InvalidCheckpoint(_))));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidCheckpoint(_)
+        )
+    ));
 }
 
 #[rstest]
@@ -3082,7 +3149,13 @@ fn test_validate_listed_log_file_multipart_checkpoint_part_count_mismatch() {
         None,
         None,
     );
-    assert!(matches!(result, Err(KernelError::InvalidCheckpoint(_))));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidCheckpoint(_)
+        )
+    ));
 }
 
 #[test]
@@ -3100,7 +3173,13 @@ fn test_validate_listed_log_file_single_multipart_checkpoint_num_parts_mismatch(
         None,
         None,
     );
-    assert!(matches!(result, Err(KernelError::InvalidCheckpoint(_))));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidCheckpoint(_)
+        )
+    ));
 }
 
 #[test]
@@ -3119,7 +3198,13 @@ fn test_validate_listed_log_file_multiple_single_part_checkpoints() {
         None,
         None,
     );
-    assert!(matches!(result, Err(KernelError::InvalidCheckpoint(_))));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidCheckpoint(_)
+        )
+    ));
 }
 
 #[test]
@@ -3136,7 +3221,13 @@ fn test_validate_listed_log_file_commit_files_contains_non_commit() {
         None,
         None,
     );
-    assert!(matches!(result, Err(KernelError::InvalidLogSegment(_))));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidLogSegment(_)
+        )
+    ));
 }
 
 #[test]
@@ -3157,8 +3248,11 @@ fn test_validate_listed_log_file_compaction_files_contains_non_compaction() {
         None,
     );
     assert!(matches!(
-        result,
-        Err(KernelError::InvalidLogSegment(message)) if message.contains("Commit")
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidLogSegment(message) if message.contains("Commit")
+        )
     ));
 }
 
@@ -3180,7 +3274,13 @@ fn test_validate_listed_log_file_compaction_start_exceeds_end() {
         None,
         None,
     );
-    assert!(matches!(result, Err(KernelError::InvalidLogSegment(_))));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidLogSegment(_)
+        )
+    ));
 }
 
 #[tokio::test]
@@ -3360,7 +3460,13 @@ async fn for_timestamp_conversion_no_commit_files() {
 
     let res =
         LogSegment::for_timestamp_conversion(storage.as_ref(), log_root.clone(), 0, None, vec![]);
-    assert!(matches!(res, Err(KernelError::EmptyLog)));
+    assert!(matches!(
+        &(res),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::EmptyLog
+        )
+    ));
 }
 
 #[tokio::test]
@@ -3559,7 +3665,13 @@ fn test_log_segment_contiguous_commit_files() {
         None,
         None,
     );
-    assert!(matches!(log_segment, Err(KernelError::MissingVersion(2))));
+    assert!(matches!(
+        &(log_segment),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::MissingVersion(2)
+        )
+    ));
 }
 
 #[test]
@@ -3576,7 +3688,10 @@ fn test_log_segment_commit_contiguity_rejects_version_overflow() {
 fn test_log_segment_checkpoint_gap_rejects_version_overflow() {
     let commit = create_log_path("file:///_delta_log/00000000000000000000.json");
     let err = validate_checkpoint_commit_gap(Some(Version::MAX), &[commit]).unwrap_err();
-    assert!(matches!(err, KernelError::InvalidCheckpoint(_)));
+    assert!(matches!(
+        err.condition(),
+        KernelErrorCondition::InvalidCheckpoint(_)
+    ));
     assert!(
         err.to_string()
             .contains("checkpoint version 18446744073709551615 is the maximum supported version")
@@ -3959,8 +4074,11 @@ async fn validate_published_uses_published_commit_watermark(
     let result = log_segment.validate_published();
     match expected {
         Some(expected) => assert!(matches!(
-            result,
-            Err(KernelError::UnpublishedVersion(version)) if version == expected
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::UnpublishedVersion(version) if *version == expected
+            )
         )),
         None => assert!(result.is_ok()),
     }
@@ -3977,9 +4095,11 @@ async fn validate_published_rejects_watermark_after_segment_end() {
 
     let result = log_segment.validate_published();
     assert!(matches!(
-        result,
-        Err(KernelError::InvalidLogSegment(message))
-            if message == "publication watermark 3 exceeds log segment end version 2"
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidLogSegment(message) if message == "publication watermark 3 exceeds log segment end version 2"
+        )
     ));
 }
 
@@ -5609,7 +5729,13 @@ async fn test_new_as_published_missing_destination_preserves_original(
 
     let result = original.new_as_published(&engine, Some(2));
 
-    assert!(matches!(result, Err(KernelError::FileNotFound(_))));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::FileNotFound(_)
+        )
+    ));
     assert_eq!(original, source);
 }
 
@@ -5633,7 +5759,13 @@ async fn test_new_as_published_rejects_invalid_published_version(
     let result = original.new_as_published(&PanicEngine, published_through);
 
     // THEN: reject the invalid published version.
-    assert!(matches!(result, Err(KernelError::InvalidLogSegment(_))));
+    assert!(matches!(
+        &(result),
+        Err(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidLogSegment(_)
+        )
+    ));
 }
 
 #[tokio::test]
@@ -5789,9 +5921,8 @@ async fn original_commit_paths_require_only_the_requested_range(
             let error = paths.unwrap_err();
             let expected_start = after.or(checkpoint).map_or(0, |v| v + 1);
             assert!(matches!(
-                error.without_backtrace(),
-                KernelError::OriginalCommitsUnavailable { start_version, end_version: 5 }
-                    if *start_version == expected_start
+                error.condition(),
+                KernelErrorCondition::OriginalCommitsUnavailable { start_version, end_version: 5 } if *start_version == expected_start
             ));
         }
     }
@@ -5933,9 +6064,10 @@ async fn test_segment_crc_filtering(
             .any(|&(lo, hi)| lo <= case.crc_version && case.crc_version < hi)
     {
         let error = result.unwrap_err();
-        assert!(
-            matches!(error.without_backtrace(), KernelError::MissingVersion(v) if *v == case.crc_version + 1)
-        );
+        assert!(matches!(
+            error.condition(),
+            KernelErrorCondition::MissingVersion(v) if *v == case.crc_version + 1
+        ));
         return;
     }
     let after = result.unwrap();
@@ -6538,14 +6670,19 @@ async fn snapshot_checkpoint_gap_preserves_replay_context(
         ]
     );
     assert!(matches!(
-        std::error::Error::source(&error).and_then(|source| source.downcast_ref::<KernelError>()),
-        Some(KernelError::MissingVersion(5)),
+        &(std::error::Error::source(&error).and_then(|source| source.downcast_ref::<KernelError>())),
+        Some(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::MissingVersion(5)
+        )
     ));
     assert!(matches!(
-        LogSegment::for_table_changes(storage.as_ref(), log_root, 4, Some(7)),
-        Err(Error::Kernel(
-            KernelError::MissingVersion(_) | KernelError::StartVersionNotFound { .. }
-        )),
+        &(LogSegment::for_table_changes(storage.as_ref(), log_root, 4, Some(7))),
+        Err(Error::Kernel(kernel_error)) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::StartVersionNotFound { .. }
+                | KernelErrorCondition::MissingVersion(_)
+        )
     ));
 }
 
@@ -6586,7 +6723,10 @@ fn snapshot_missing_endpoint_preserves_kernel_error(
     let Error::Kernel(error) = error else {
         panic!("expected Kernel error")
     };
-    assert!(matches!(error.without_backtrace(), KernelError::MissingVersion(v) if *v == missing));
+    assert!(matches!(
+        error.condition(),
+        KernelErrorCondition::MissingVersion(v) if *v == missing
+    ));
 }
 
 #[rstest]
@@ -6636,8 +6776,11 @@ async fn snapshot_commit_gap_reports_full_replay_sequence(
         versions.last().unwrap().to_string()
     );
     assert!(matches!(
-        std::error::Error::source(&error).and_then(|source| source.downcast_ref::<KernelError>()),
-        Some(KernelError::MissingVersion(version)) if *version == missing,
+        &(std::error::Error::source(&error).and_then(|source| source.downcast_ref::<KernelError>())),
+        Some(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::MissingVersion(version) if *version == missing
+        )
     ));
 }
 

@@ -27,7 +27,7 @@ use delta_kernel::scan::state::ScanFile;
 use delta_kernel::schema::{StructType, schema_ref};
 use delta_kernel::transaction::create_table::create_table;
 use delta_kernel::transaction::data_layout::DataLayout;
-use delta_kernel::{Engine, Snapshot, SnapshotRef};
+use delta_kernel::{Engine, KernelErrorCondition, Snapshot, SnapshotRef};
 use rstest::rstest;
 use test_utils::delta_kernel_default_engine::executor::tokio::TokioBackgroundExecutor;
 use test_utils::delta_kernel_default_engine::json::DefaultJsonHandler;
@@ -448,7 +448,7 @@ async fn missing_commit_file_surfaces_error_during_iteration()
         Err(e) => e,
     };
     assert!(
-        matches!(err, delta_kernel::KernelError::FileNotFound(_)),
+        matches!(err.condition(), KernelErrorCondition::FileNotFound(_)),
         "expected FileNotFound, got {err:?}"
     );
 

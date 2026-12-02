@@ -219,7 +219,7 @@ mod tests {
         Action, TestCancellationToken, assert_result_error_with_message,
         test_schema_flat_with_column_mapping,
     };
-    use crate::{CancellationTokenRef, Error, Version};
+    use crate::{CancellationTokenRef, Error, KernelErrorCondition, Version};
 
     const TABLE_ROOT: &str = "memory:///";
     const ROOT_PATH: &str = "metadata/root.parquet";
@@ -571,7 +571,13 @@ mod tests {
             CHECKPOINT_READ_SCHEMA.clone(),
             None,
         );
-        assert!(matches!(result, Err(Error::Kernel(KernelError::Cancelled))));
+        assert!(matches!(
+            &(result),
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Cancelled
+            )
+        ));
     }
 
     #[test]

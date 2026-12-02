@@ -24,7 +24,8 @@ use delta_kernel::schema::{
     schema,
 };
 use delta_kernel::{
-    EngineData, KernelError, KernelResult, PlanBuilder, PlanExecutor, PlanExecutorExt, PlanResult,
+    EngineData, KernelError, KernelErrorCondition, KernelResult, PlanBuilder, PlanExecutor,
+    PlanExecutorExt, PlanResult,
 };
 use rstest::rstest;
 use test_utils::{IntoArray, assert_result_error_with_message, generate_batch};
@@ -209,8 +210,8 @@ where
         None => {
             let error = actual.unwrap_err();
             assert!(matches!(
-                error.without_backtrace(),
-                KernelError::ScalarConversion(_)
+                error.condition(),
+                KernelErrorCondition::ScalarConversion(_)
             ));
             assert!(error.to_string().contains(&format!(
                 "expected {count_error}, found {} rows",
@@ -254,7 +255,10 @@ fn custom_decoder_errors_stop_collection(
     .collect();
     let error = decode(batches).unwrap_err();
     assert!(
-        matches!(error.without_backtrace(), KernelError::Generic(message) if message == "decoder rejected row"),
+        matches!(
+            error.condition(),
+            KernelErrorCondition::Generic(message) if message == "decoder rejected row"
+        ),
         "{error:?}"
     );
     Ok(())
@@ -321,13 +325,14 @@ fn stream_errors_and_cardinality_stop_collection(
     .unwrap_err();
     if limited && count == 2 {
         assert!(matches!(
-            error.without_backtrace(),
-            KernelError::ScalarConversion(_)
+            error.condition(),
+            KernelErrorCondition::ScalarConversion(_)
         ));
     } else {
-        assert!(
-            matches!(error.without_backtrace(), KernelError::Generic(message) if message == "late")
-        );
+        assert!(matches!(
+            error.condition(),
+            KernelErrorCondition::Generic(message) if message == "late"
+        ));
     }
 }
 #[rstest]
@@ -337,8 +342,8 @@ fn stream_errors_and_cardinality_stop_collection(
 fn non_data_variants_are_rejected(#[case] result: fn() -> PlanResult) {
     let error = execute_result::<Vec<TestRow>>(result(), TestRow::schema_ref()).unwrap_err();
     assert!(matches!(
-        error.without_backtrace(),
-        KernelError::PlanResultTypeMismatch {
+        error.condition(),
+        KernelErrorCondition::PlanResultTypeMismatch {
             expected: "Data",
             ..
         }
@@ -361,8 +366,8 @@ fn schema_mismatch_is_rejected_before_execution(#[case] actual: StructType) -> K
     .execute_plan_into::<Vec<TestRow>>(plan)
     .unwrap_err();
     assert!(matches!(
-        error.without_backtrace(),
-        KernelError::InvalidStructData(_)
+        error.condition(),
+        KernelErrorCondition::InvalidStructData(_)
     ));
     assert!(error.to_string().contains(&message));
     Ok(())
@@ -482,9 +487,8 @@ fn string_lists_reject_null_elements_with_hidden_bytes(
     if let Some(index) = null_index {
         let error = actual.unwrap_err();
         assert!(matches!(
-            error.without_backtrace(),
-            KernelError::InvalidStructData(message)
-                if message.contains(&format!("element at index {index} cannot be null"))
+            error.condition(),
+            KernelErrorCondition::InvalidStructData(message) if message.contains(&format!("element at index {index} cannot be null"))
         ));
     } else {
         assert_eq!(actual?, vec![StringList { tags: expected }]);
@@ -521,9 +525,11 @@ fn schema_support_controls_empty_results_and_stream_errors<T: Debug>(
         assert!(actual?.is_empty());
     } else {
         let error = actual.unwrap_err();
-        match (batch.is_some(), error.without_backtrace()) {
-            (false, KernelError::Unsupported(_)) => (),
-            (true, KernelError::Generic(message)) => assert_eq!(message, "schema stream error"),
+        match (batch.is_some(), error.condition()) {
+            (false, KernelErrorCondition::Unsupported(_)) => (),
+            (true, KernelErrorCondition::Generic(message)) => {
+                assert_eq!(message, "schema stream error")
+            }
             _ => panic!("unexpected schema error: {error}"),
         }
     }

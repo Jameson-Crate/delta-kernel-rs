@@ -365,7 +365,7 @@ impl FromStr for MetadataColumnSpec {
             "row_id" => Ok(Self::RowId),
             "row_commit_version" => Ok(Self::RowCommitVersion),
             "_file" => Ok(Self::FilePath),
-            _ => Err(KernelError::Schema(format!(
+            _ => Err(KernelError::schema(format!(
                 "Unknown metadata column spec: {s}"
             ))),
         }

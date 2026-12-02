@@ -339,7 +339,7 @@ impl<T> RowVisitor for CdfScanFileVisitor<'_, T> {
     fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             getters.len() == CDF_SCAN_FILE_GETTER_COUNT,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of CdfScanFileVisitor getters: {}",
                 getters.len()
             ))

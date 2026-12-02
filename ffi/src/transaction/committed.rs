@@ -22,7 +22,7 @@ pub(super) fn commit_result_to_committed_handle<STATE>(
             "commit failed: retryable transaction not supported in FFI (yet)",
         )
         .into()),
-        CommitResult::Conflicted(conflicted) => Err(delta_kernel::KernelError::Generic(format!(
+        CommitResult::Conflicted(conflicted) => Err(delta_kernel::KernelError::generic(format!(
             "commit conflict at version {}",
             conflicted.conflict_version()
         ))

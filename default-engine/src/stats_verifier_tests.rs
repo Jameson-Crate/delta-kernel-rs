@@ -24,7 +24,7 @@ mod tests {
     use delta_kernel::transaction::stats_verifier::{
         StatsColumnVerifier, verify_num_records_present,
     };
-    use delta_kernel::{EngineData, KernelError};
+    use delta_kernel::{EngineData, KernelErrorCondition};
     use rstest::rstest;
 
     use crate::stats::collect_stats_for_test as collect_stats;
@@ -222,7 +222,13 @@ mod tests {
         let columns = vec![(column_name!("col"), DataType::LONG)];
         let verifier = StatsColumnVerifier::new(columns);
         let result = verifier.verify(&[batch]);
-        assert!(matches!(result, Err(KernelError::StatsValidation(_))));
+        assert!(matches!(
+            &(result),
+            Err(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::StatsValidation(_)
+            )
+        ));
         let err = result.unwrap_err().to_string();
         assert!(err.contains("minValues"));
     }

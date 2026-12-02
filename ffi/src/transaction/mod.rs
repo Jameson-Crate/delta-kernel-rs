@@ -197,7 +197,7 @@ mod tests {
             _actions: Box<dyn delta_kernel::KernelResultIterator<FilteredEngineData> + '_>,
             _commit_metadata: delta_kernel::committer::CommitMetadata,
         ) -> KernelResult<delta_kernel::committer::CommitResponse> {
-            Err(delta_kernel::KernelError::IOError(std::io::Error::other(
+            Err(KernelError::from(std::io::Error::other(
                 "simulated IO error",
             )))
         }

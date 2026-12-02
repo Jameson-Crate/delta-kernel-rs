@@ -1014,7 +1014,7 @@ impl ParquetHandler for ControlledParquetHandler {
                 Err(KernelError::generic("injected checkpoint write failure"))
             }
             Some(InjectedWriteError::AlreadyExists) => {
-                Err(KernelError::FileAlreadyExists(location.to_string()))
+                Err(KernelError::file_already_exists(location))
             }
             None => {
                 let size = size.unwrap();

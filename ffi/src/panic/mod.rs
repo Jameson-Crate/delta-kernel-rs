@@ -29,7 +29,8 @@ where
                 .map(String::as_str)
                 .or_else(|| payload.downcast_ref::<&str>().copied())
                 .unwrap_or("non-string panic payload");
-            let error = KernelError::InternalError(format!("Rust panic in {operation}: {message}"));
+            let error =
+                KernelError::internal_error(format!("Rust panic in {operation}: {message}"));
             // A custom panic payload can panic again when dropped.
             if let Err(nested) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
                 std::mem::forget(nested);

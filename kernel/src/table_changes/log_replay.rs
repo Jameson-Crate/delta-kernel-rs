@@ -486,7 +486,7 @@ impl RowVisitor for PreparePhaseVisitor<'_> {
     fn visit<'b>(&mut self, row_count: usize, getters: &[&'b dyn GetData<'b>]) -> KernelResult<()> {
         require!(
             getters.len() == 11,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of PreparePhaseVisitor getters: {}",
                 getters.len()
             ))
@@ -565,7 +565,7 @@ impl RowVisitor for FileActionSelectionVisitor<'_> {
     fn visit<'b>(&mut self, row_count: usize, getters: &[&'b dyn GetData<'b>]) -> KernelResult<()> {
         require!(
             getters.len() == 5,
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Wrong number of FileActionSelectionVisitor getters: {}",
                 getters.len()
             ))

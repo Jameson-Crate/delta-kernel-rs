@@ -238,7 +238,7 @@ impl ParallelState {
     #[allow(unused)]
     pub fn from_bytes(engine: &dyn Engine, bytes: &[u8]) -> KernelResult<Self> {
         let state: SerializableScanState =
-            serde_json::from_slice(bytes).map_err(KernelError::MalformedJson)?;
+            serde_json::from_slice(bytes).map_err(KernelError::from)?;
         Self::from_serializable_state(engine, state)
     }
 }

@@ -50,8 +50,8 @@ use crate::schema::{
 };
 use crate::utils::require;
 use crate::{
-    DeltaError, Engine, Error, FileMeta, KernelError, KernelResult, KernelResultIterator,
-    Predicate, PredicateRef, Result, RowVisitor, StorageHandler, Version,
+    DeltaError, Engine, Error, FileMeta, KernelError, KernelErrorCondition, KernelResult,
+    KernelResultIterator, Predicate, PredicateRef, Result, RowVisitor, StorageHandler, Version,
 };
 
 mod crc_replay;
@@ -177,10 +177,7 @@ pub(crate) fn validate_catalog_managed_log_tail(
     for [a, b] in log_tail.array_windows() {
         require!(
             a.version.checked_add(1) == Some(b.version),
-            KernelError::LogTailVersionsNotContiguous {
-                first_version: a.version,
-                second_version: b.version,
-            }
+            KernelError::log_tail_versions_not_contiguous(a.version, b.version)
         );
     }
 
@@ -192,10 +189,9 @@ pub(crate) fn validate_catalog_managed_log_tail(
     // Newly supplied staged commits require a bound even when the tail ends in a downgrade.
     require!(
         !has_staged_commits || max_catalog_version.is_some(),
-        KernelError::MaxCatalogVersion(
+        KernelError::max_catalog_version(
             "Max catalog version is required when providing staged commits. Use \
              with_max_catalog_version()."
-                .to_string()
         )
     );
 
@@ -217,7 +213,7 @@ pub(crate) fn validate_catalog_version_bounds(
     {
         require!(
             requested_version <= max_catalog_version,
-            KernelError::MaxCatalogVersion(format!(
+            KernelError::max_catalog_version(format!(
                 "Requested version {requested_version} exceeds max catalog version \
                  {max_catalog_version}"
             ))
@@ -230,7 +226,7 @@ pub(crate) fn validate_catalog_version_bounds(
         if let Some(requested_version) = requested_version {
             require!(
                 latest_commit_version >= requested_version,
-                KernelError::MaxCatalogVersion(format!(
+                KernelError::max_catalog_version(format!(
                     "Latest commit version {} is less than requested version {requested_version} \
                      for max catalog version {max_catalog_version}",
                     latest_commit_version
@@ -239,7 +235,7 @@ pub(crate) fn validate_catalog_version_bounds(
         } else {
             require!(
                 latest_commit_version == max_catalog_version,
-                KernelError::MaxCatalogVersion(format!(
+                KernelError::max_catalog_version(format!(
                     "Latest commit version {} does not match max catalog version \
                      {max_catalog_version}",
                     latest_commit_version
@@ -645,7 +641,7 @@ impl LogSegment {
             )
         })()
         .map_err(|error| {
-            let KernelError::MissingVersion(missing) = error.without_backtrace() else {
+            let KernelErrorCondition::MissingVersion(missing) = error.condition() else {
                 return Error::Kernel(error);
             };
             // MissingVersion is returned only after sorting and checkpoint filtering succeed.
@@ -782,7 +778,7 @@ impl LogSegment {
             Some(end_version),
         )?;
         if listed_commits.ascending_commit_files().is_empty() {
-            return Err(KernelError::EmptyLog);
+            return Err(KernelError::empty_log());
         }
 
         // remove gaps - return latest contiguous chunk of commits
@@ -1949,13 +1945,13 @@ impl LogSegment {
         match self.listed.max_published_version {
             Some(version) if version == self.end_version => Ok(()),
             Some(version) if version < self.end_version => {
-                Err(KernelError::UnpublishedVersion(version + 1))
+                Err(KernelError::unpublished_version(version + 1))
             }
             Some(version) => Err(KernelError::invalid_log_segment(format!(
                 "publication watermark {version} exceeds log segment end version {}",
                 self.end_version
             ))),
-            None => Err(KernelError::UnpublishedVersion(0)),
+            None => Err(KernelError::unpublished_version(0)),
         }
     }
 
@@ -2166,17 +2162,17 @@ impl LogSegment {
             Some(v) => v.checked_add(1),
             None => self.first_replay_version(),
         }
-        .ok_or(KernelError::EmptyLog)?;
+        .ok_or(KernelError::empty_log())?;
         let mut next = start;
         for path in self.find_commit_cover_paths(after).into_iter().rev() {
-            require!(next == path.version, KernelError::MissingVersion(next));
+            require!(next == path.version, KernelError::missing_version(next));
             let end = path.last_version();
             if end == self.end_version {
                 return Ok(());
             }
             next = end + 1;
         }
-        Err(KernelError::MissingVersion(next))
+        Err(KernelError::missing_version(next))
     }
 
     /// Finds a complete cover after greedy selection fails. Choosing the widest compaction commit
@@ -2217,14 +2213,14 @@ impl LogSegment {
         };
         require!(
             covered,
-            KernelError::OriginalCommitsUnavailable {
-                start_version: after
+            KernelError::original_commits_unavailable(
+                after
                     .or(self.checkpoint_version)
                     .map(|version| version.saturating_add(1))
                     .or_else(|| self.first_replay_version())
                     .unwrap_or(0),
-                end_version: self.end_version,
-            }
+                self.end_version
+            )
         );
         Ok(())
     }
@@ -2500,24 +2496,25 @@ pub(crate) fn validate_commit_files_sorted(commits: &[ParsedLogPath]) -> KernelR
 
 /// Classifies a requested commit-range/table-changes start against the first available commit.
 ///
-/// - no commit at or after the start -> [`KernelError::EmptyLog`];
+/// - no commit at or after the start -> [`crate::KernelErrorCondition::EmptyLog`];
 /// - the first available commit is not the requested start ->
-///   [`KernelError::StartVersionNotFound`], carrying that commit as `earliest`;
+///   [`crate::KernelErrorCondition::StartVersionNotFound`], carrying that commit as `earliest`;
 /// - the first available commit is the requested start -> `Ok`.
 ///
 /// A gap *after* a present start is not handled here -- it surfaces as
-/// [`KernelError::MissingVersion`] during contiguity validation in [`LogSegment::try_new`].
+/// [`crate::KernelErrorCondition::MissingVersion`] during contiguity validation in
+/// [`LogSegment::try_new`].
 pub(crate) fn validate_start_version_available(
     start_version: Version,
     first_commit: Option<&ParsedLogPath>,
 ) -> KernelResult<()> {
     match first_commit {
-        None => Err(KernelError::EmptyLog),
+        None => Err(KernelError::empty_log()),
         Some(commit) if commit.version == start_version => Ok(()),
-        Some(commit) => Err(KernelError::StartVersionNotFound {
-            requested: start_version,
-            earliest: commit.version,
-        }),
+        Some(commit) => Err(KernelError::start_version_not_found(
+            start_version,
+            commit.version,
+        )),
     }
 }
 
@@ -2530,7 +2527,7 @@ pub(crate) fn validate_commit_files_contiguous(commits: &[ParsedLogPath]) -> Ker
             )));
         };
         if expected_version != next.version {
-            return Err(KernelError::MissingVersion(expected_version));
+            return Err(KernelError::missing_version(expected_version));
         }
     }
     Ok(())
@@ -2554,7 +2551,7 @@ fn validate_checkpoint_commit_gap(
         };
         require!(
             expected_version == first_commit.version,
-            KernelError::MissingVersion(expected_version)
+            KernelError::missing_version(expected_version)
         );
     }
     Ok(())
@@ -2574,7 +2571,7 @@ fn validate_end_version(
     let effective_version = commits
         .last()
         .or(checkpoint_parts.first())
-        .ok_or(KernelError::EmptyLog)?
+        .ok_or(KernelError::empty_log())?
         .version;
     if let Some(end_version) = end_version {
         check_end_version(effective_version, end_version)?;
@@ -2607,7 +2604,7 @@ fn validate_end_version_with_compactions(
                 },
             ))
             .max()
-            .ok_or(KernelError::EmptyLog)?;
+            .ok_or(KernelError::empty_log())?;
     check_end_version(latest, end_version)?;
     Ok(latest)
 }
@@ -2615,7 +2612,7 @@ fn validate_end_version_with_compactions(
 /// Requires the effective version to match the requested target.
 fn check_end_version(effective_version: Version, end_version: Version) -> KernelResult<()> {
     if effective_version < end_version {
-        return Err(KernelError::MissingVersion(effective_version + 1));
+        return Err(KernelError::missing_version(effective_version + 1));
     }
     if effective_version > end_version {
         return Err(KernelError::invalid_log_segment(format!(

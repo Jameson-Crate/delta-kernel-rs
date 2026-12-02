@@ -70,8 +70,8 @@ pub(crate) trait Deduplicator {
     ///
     /// # Errors
     ///
-    /// Under normalization, returns [`crate::KernelError::DeletionVector`] for an unknown storage
-    /// type or a malformed DV path.
+    /// Under normalization, returns [`crate::KernelErrorCondition::DeletionVector`] for an unknown
+    /// storage type or a malformed DV path.
     fn extract_dv_unique_id<'a>(
         &self,
         i: usize,

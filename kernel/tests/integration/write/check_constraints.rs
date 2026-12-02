@@ -6,7 +6,7 @@ use delta_kernel::object_store::local::LocalFileSystem;
 use delta_kernel::schema::{DataType, StructField, schema_ref};
 use delta_kernel::table_properties::CheckConstraint;
 use delta_kernel::transaction::{Transaction, UpdateTableOperation};
-use delta_kernel::{Engine, KernelError, KernelResult, Snapshot, SnapshotRef};
+use delta_kernel::{Engine, KernelErrorCondition, KernelResult, Snapshot, SnapshotRef};
 use rstest::rstest;
 use serde_json::json;
 use test_utils::{add_commit, create_add_files_metadata, test_table_setup, test_table_setup_mt};
@@ -51,7 +51,10 @@ fn assert_gate_error<T: std::fmt::Debug>(result: delta_kernel::Result<T>) {
     let err = result.expect_err("acknowledgement gate must reject this operation");
     let is_gate_error = matches!(
         &err,
-        delta_kernel::Error::Kernel(KernelError::InvalidTransactionState(msg)) if msg.contains("ack_check_constraints")
+        delta_kernel::Error::Kernel(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidTransactionState(msg) if msg.contains("ack_check_constraints")
+        )
     );
     assert!(
         is_gate_error,
@@ -225,8 +228,13 @@ async fn constraints_without_feature_are_discoverable_but_txn_build_fails()
 
     let result = build_write_txn(&snapshot, engine.as_ref());
     let rejected_as_malformed = matches!(
-        result,
-        Err(delta_kernel::Error::Kernel(KernelError::InvalidProtocol(_)))
+        &(result),
+        Err(delta_kernel::Error::Kernel(
+            kernel_error
+        )) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::InvalidProtocol(_)
+        )
     );
     assert!(rejected_as_malformed);
     Ok(())

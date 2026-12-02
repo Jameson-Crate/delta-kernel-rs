@@ -276,7 +276,7 @@ impl StructDataFields {
         KernelError: From<T::Error>,
     {
         let expected = self.expected.field(field_name).ok_or_else(|| {
-            KernelError::InternalError(format!(
+            KernelError::internal_error(format!(
                 "Derived schema does not contain generated field {field_name:?}"
             ))
         })?;

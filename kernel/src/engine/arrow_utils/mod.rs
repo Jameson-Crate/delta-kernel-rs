@@ -134,10 +134,10 @@ struct MatchedParquetField<'p, 'k> {
     kernel_field_info: Option<KernelFieldInfo<'k>>,
 }
 
-/// Create a [`KernelError::Arrow`] with a backtrace from the given message.
+/// Create a [`crate::KernelErrorCondition::Arrow`] with a backtrace from the given message.
 #[internal_api]
 pub(crate) fn make_arrow_error(s: impl Into<String>) -> KernelError {
-    KernelError::Arrow(crate::arrow::error::ArrowError::InvalidArgumentError(
+    KernelError::from(crate::arrow::error::ArrowError::InvalidArgumentError(
         s.into(),
     ))
     .with_backtrace()
@@ -472,7 +472,7 @@ fn _count_cols(dt: &ArrowDataType) -> usize {
 /// not support.
 fn validate_parquet_variant(field: &ArrowField) -> KernelResult<()> {
     fn variant_parquet_error(field_name: &String) -> KernelError {
-        KernelError::Generic(format!(
+        KernelError::generic(format!(
             "The field {field_name} presumed to be of Variant type might be \
             shredded in the parquet file. The default engine does not support \
             shredded reads yet."
@@ -772,7 +772,7 @@ fn get_indices(
                         ));
                     }
                     Some(metadata_spec) => {
-                        return Err(KernelError::Generic(format!(
+                        return Err(KernelError::generic(format!(
                             "Metadata column {metadata_spec:?} is not supported by the default parquet reader"
                         )));
                     }
@@ -784,7 +784,7 @@ fn get_indices(
                         ));
                     }
                     None => {
-                        return Err(KernelError::Generic(format!(
+                        return Err(KernelError::generic(format!(
                             "Requested field not found in parquet schema, and field is not nullable: {}",
                             field.name()
                         )));
@@ -1423,13 +1423,13 @@ fn decode_with_arrow_json<'a>(
         let consumed = decoder.decode(line.as_bytes())?;
         // did we fail to decode the whole line, or was the line partial
         if consumed != line.len() || decoder.has_partial_record() {
-            return Err(KernelError::Generic(format!(
+            return Err(KernelError::generic(format!(
                 "Malformed JSON: Multiple, partial, or 0 JSON objects on row {row_number}"
             )));
         }
         // did we decode exactly one record
         if decoder.len() != row_number {
-            return Err(KernelError::Generic(format!(
+            return Err(KernelError::generic(format!(
                 "Malformed JSON: Multiple, partial, or 0 JSON objects on row {row_number}"
             )));
         }
@@ -1437,7 +1437,7 @@ fn decode_with_arrow_json<'a>(
     // Get the final batch out
     if let Some(batch) = decoder.flush()? {
         if batch.num_rows() != num_rows {
-            return Err(KernelError::Generic(format!(
+            return Err(KernelError::generic(format!(
                 "Unexpected number of rows decoded. Got {}, expected{}",
                 batch.num_rows(),
                 num_rows

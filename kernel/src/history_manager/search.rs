@@ -183,7 +183,7 @@ pub(crate) fn binary_search_by_key_with_bounds<'a, T, K: Ord + Debug, E: Error>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{KernelError, KernelResult};
+    use crate::{KernelError, KernelErrorCondition, KernelResult};
 
     // Simple key extraction function
     fn get_val(x: &i32) -> KernelResult<i32> {
@@ -259,8 +259,11 @@ mod tests {
         let result =
             binary_search_by_key_with_bounds(&values, 7, failing_key_fn, Bound::LeastUpper);
         assert!(matches!(
-            result,
-            Err(SearchError::KeyFunctionError(crate::KernelError::Generic(msg))) if msg.contains("Error extracting key")
+            &(result),
+            Err(SearchError::KeyFunctionError(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(msg) if msg.contains("Error extracting key")
+            )
         ));
     }
 }

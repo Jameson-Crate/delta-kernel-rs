@@ -294,14 +294,14 @@ async fn test_append_variant(
 
     let fields = match variant_arrow {
         ArrowDataType::Struct(fields) => Ok(fields),
-        _ => Err(KernelError::Generic(
-            "Variant arrow data type is not struct.".to_string(),
+        _ => Err(KernelError::generic(
+            "Variant arrow data type is not struct.",
         )),
     }?;
     let fields_flipped = match variant_arrow_flipped {
         ArrowDataType::Struct(fields) => Ok(fields),
-        _ => Err(KernelError::Generic(
-            "Variant arrow data type is not struct.".to_string(),
+        _ => Err(KernelError::generic(
+            "Variant arrow data type is not struct.",
         )),
     }?;
 
@@ -481,8 +481,8 @@ async fn test_shredded_variant_read_rejection() -> Result<(), Box<dyn std::error
 
     let fields = match variant_arrow {
         ArrowDataType::Struct(fields) => Ok(fields),
-        _ => Err(KernelError::Generic(
-            "Variant arrow data type is not struct.".to_string(),
+        _ => Err(KernelError::generic(
+            "Variant arrow data type is not struct.",
         )),
     }?;
 

@@ -101,9 +101,10 @@ pub static FILE_META_SCHEMA: LazyLock<SchemaRef> = lazy_schema_ref! {
 ///
 /// # Errors
 ///
-/// - [`KernelError::Schema`] if the declared schema is unsupported or an input batch does not match
-///   it.
-/// - [`KernelError::FileAlreadyExists`] if the destination exists and `overwrite` is false.
+/// - [`crate::KernelErrorCondition::Schema`] if the declared schema is unsupported or an input
+///   batch does not match it.
+/// - [`crate::KernelErrorCondition::FileAlreadyExists`] if the destination exists and `overwrite`
+///   is false.
 #[derive(Debug, Clone)]
 pub struct WriteJson {
     /// Declared schema for the output rows.

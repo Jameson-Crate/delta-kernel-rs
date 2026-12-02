@@ -179,7 +179,7 @@ impl Snapshot {
             }
             // Case B: incremental path only moves forward.
             if requested_version < existing_snapshot_version {
-                return Err(KernelError::Generic(format!(
+                return Err(KernelError::generic(format!(
                     "Requested snapshot version {requested_version} is older than snapshot \
                     hint version {existing_snapshot_version}"
                 ))
@@ -429,7 +429,7 @@ impl Snapshot {
                 // Case C.1: caller requested a specific version (necessarily >
                 // existing_snapshot_version since cases A and B were handled above), but
                 // no such commit exists in the log.
-                Some(_) => Err(KernelError::MissingVersion(existing_snapshot_version + 1).into()),
+                Some(_) => Err(KernelError::missing_version(existing_snapshot_version + 1).into()),
                 // Case C.2: no new commits and no explicit target; latest is existing.
                 // TODO(#3845): Define publication refresh when cached versions are not listed.
                 None => Ok(NewSegment::Unchanged),
@@ -688,7 +688,7 @@ mod tests {
         Action, CapturingReporter, install_thread_local_metrics_reporter, serialize_actions,
         string_array_to_engine_data,
     };
-    use crate::{DeltaErrorCondition, Engine, Error, KernelResult, Result};
+    use crate::{DeltaErrorCondition, Engine, Error, KernelErrorCondition, KernelResult, Result};
 
     #[cfg(feature = "declarative-plans")]
     #[rstest]
@@ -940,7 +940,7 @@ mod tests {
             size: 100,
         };
         let parsed_path = ParsedLogPath::new(file_meta)
-            .ok_or_else(|| KernelError::Generic("Failed to parse log path".to_string()))?;
+            .ok_or_else(|| KernelError::generic("Failed to parse log path"))?;
         let log_tail = vec![parsed_path];
 
         let new_snapshot = Snapshot::try_new_from(
@@ -1029,8 +1029,11 @@ mod tests {
             false, /* built_as_latest */
         );
         assert!(matches!(
-            older_version,
-            Err(Error::Kernel(KernelError::Generic(msg))) if msg.contains("older than snapshot hint version")
+            &(older_version),
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(msg) if msg.contains("older than snapshot hint version")
+            )
         ));
 
         Ok(())
@@ -1236,8 +1239,11 @@ mod tests {
 
         // ===== THEN =====
         assert!(matches!(
-            unavailable,
-            Error::Kernel(KernelError::MissingVersion(2))
+            &(unavailable),
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::MissingVersion(2)
+            )
         ));
 
         // ===== WHEN =====
@@ -1256,8 +1262,11 @@ mod tests {
 
         // ===== THEN =====
         assert!(matches!(
-            partially_available,
-            Error::Kernel(KernelError::MissingVersion(3))
+            &(partially_available),
+            Error::Kernel(kernel_error) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::MissingVersion(3)
+            )
         ));
 
         Ok(())
@@ -1392,8 +1401,8 @@ mod tests {
             .downcast_ref::<KernelError>()
             .unwrap();
         assert!(matches!(
-            source.without_backtrace(),
-            KernelError::MissingVersion(3)
+            source.condition(),
+            KernelErrorCondition::MissingVersion(3)
         ));
 
         Ok(())
@@ -1611,9 +1620,11 @@ mod tests {
             .at_version(0)
             .build(&engine);
         assert!(matches!(
-            snapshot_res,
-            Err(Error::Kernel(KernelError::Generic(msg)))
-                if msg == "Requested snapshot version 0 is older than snapshot hint version 1"
+            &(snapshot_res),
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::Generic(msg) if msg == "Requested snapshot version 0 is older than snapshot hint version 1"
+            )
         ));
 
         // 2. new version == existing version
@@ -1696,10 +1707,15 @@ mod tests {
         assert_eq!(snapshot, expected);
         // version exceeds latest version of the table = err
         assert!(matches!(
-            Snapshot::builder_from(base_snapshot.clone())
-                .at_version(1)
-                .build(&engine),
-            Err(Error::Kernel(KernelError::MissingVersion(1)))
+            &(Snapshot::builder_from(base_snapshot.clone())
+                        .at_version(1)
+                        .build(&engine)),
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::MissingVersion(
+                        1
+                    )
+            )
         ));
 
         // b. log segment for old..=new version has a checkpoint (with new protocol/metadata)
@@ -1767,10 +1783,15 @@ mod tests {
             .at_version(0)
             .build(&engine)?;
         assert!(matches!(
-            Snapshot::builder_from(base_snapshot.clone())
-                .at_version(4)
-                .build(&engine),
-            Err(Error::Kernel(KernelError::MissingVersion(2)))
+            &(Snapshot::builder_from(base_snapshot.clone())
+                        .at_version(4)
+                        .build(&engine)),
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::MissingVersion(
+                        2
+                    )
+            )
         ));
 
         // ii. commits have (new protocol, no metadata)
@@ -2736,8 +2757,13 @@ mod tests {
 
         let result = Snapshot::builder_from(base).build(ctx.engine.as_ref());
         assert!(matches!(
-            result,
-            Err(Error::Kernel(KernelError::InvalidLogSegment(_)))
+            &(result),
+            Err(Error::Kernel(
+                        kernel_error
+                    )) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::InvalidLogSegment(_)
+            )
         ));
 
         let events = reporter.events();
@@ -2776,8 +2802,13 @@ mod tests {
             .at_version(5)
             .build(ctx.engine.as_ref());
         assert!(matches!(
-            result,
-            Err(Error::Kernel(KernelError::MissingVersion(3)))
+            &(result),
+            Err(Error::Kernel(kernel_error)) if matches!(
+                kernel_error.condition(),
+                KernelErrorCondition::MissingVersion(
+                        3
+                    )
+            )
         ));
 
         let events = reporter.events();

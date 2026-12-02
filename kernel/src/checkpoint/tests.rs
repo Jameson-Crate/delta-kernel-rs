@@ -41,7 +41,9 @@ use crate::unit_test_utils::{
     adaptive_metadata_table_configuration, test_schema_flat_with_column_mapping,
 };
 pub(super) use crate::unit_test_utils::{create_add_action, create_remove_action};
-use crate::{Error, FileMeta, KernelError, KernelResult, LogPath, Result, Snapshot};
+use crate::{
+    Error, FileMeta, KernelError, KernelErrorCondition, KernelResult, LogPath, Result, Snapshot,
+};
 
 #[rstest::rstest]
 #[case::default_retention(
@@ -81,8 +83,14 @@ fn test_verify_written_size(
         );
     } else {
         assert!(
-            matches!(result, Err(crate::KernelError::Generic(_))),
-            "expected KernelError::Generic for size mismatch, got {result:?}"
+            matches!(
+                &(result),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::Generic(_)
+                )
+            ),
+            "expected crate::KernelErrorCondition::Generic for size mismatch, got {result:?}"
         );
     }
 }
@@ -689,8 +697,11 @@ async fn test_no_checkpoint_on_unpublished_snapshot() -> Result<()> {
         .build(&engine)?;
 
     assert!(matches!(
-        snapshot.create_checkpoint_writer(&engine).unwrap_err(),
-        Error::Kernel(KernelError::UnpublishedVersion(1))
+        &(snapshot.create_checkpoint_writer(&engine).unwrap_err()),
+        Error::Kernel(kernel_error) if matches!(
+            kernel_error.condition(),
+            KernelErrorCondition::UnpublishedVersion(1)
+        )
     ));
     Ok(())
 }

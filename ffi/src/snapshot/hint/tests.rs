@@ -14,7 +14,9 @@ use delta_kernel::last_checkpoint_hint::{LastCheckpointHint, LastCheckpointV2};
 use delta_kernel::metrics::{MetricEvent, SnapshotLoadType};
 use delta_kernel::path::{LogPathFileType, ParsedLogPath};
 use delta_kernel::snapshot::{IncrementalReplay, PublicationWatermark, Snapshot};
-use delta_kernel::{FileMeta, FileSlice, KernelResult, KernelResultIterator, StorageHandler};
+use delta_kernel::{
+    FileMeta, FileSlice, KernelErrorCondition, KernelResult, KernelResultIterator, StorageHandler,
+};
 use test_utils::table_builder::{LogState, TestTableBuilder};
 use test_utils::{CapturingReporter, TestCatalogCommitter};
 use url::Url;
@@ -1440,7 +1442,7 @@ fn exported_hint_rejects_cross_table_paths_at_install_and_version_mismatch_at_bu
 #[test]
 fn invalid_crc_preserves_source() {
     let error = invalid_crc(KernelError::internal_error("invalid CRC state"));
-    let KernelError::SnapshotHint(source) = error else {
+    let KernelErrorCondition::SnapshotHint(source) = (error).condition() else {
         panic!("expected SnapshotHint")
     };
     assert!(

@@ -352,7 +352,7 @@ mod tests {
     use crate::unit_test_utils::{
         copy_test_table, create_log_path, create_log_path_with_size, load_test_table,
     };
-    use crate::{Engine, KernelError, KernelResult, Result, Snapshot};
+    use crate::{Engine, KernelError, KernelErrorCondition, KernelResult, Result, Snapshot};
 
     /// Counts discovery I/O and batches, checks query filters, and can split batches or inject
     /// a one-shot batch failure or executor panic.
@@ -1491,10 +1491,16 @@ mod tests {
 
             // Then: the specific error is returned before I/O and no result is cached.
             if sidecar_bytes < 0 {
-                assert!(matches!(error, KernelError::Generic(_)), "{error}");
+                assert!(
+                    matches!(error.condition(), KernelErrorCondition::Generic(_)),
+                    "{error}"
+                );
             } else {
                 assert!(
-                    matches!(error, KernelError::InvalidCheckpoint(_)),
+                    matches!(
+                        error.condition(),
+                        KernelErrorCondition::InvalidCheckpoint(_)
+                    ),
                     "{error}"
                 );
             }

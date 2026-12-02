@@ -49,7 +49,7 @@ impl EngineDataArrowExt for Box<dyn EngineData> {
         Ok(self
             .into_any()
             .downcast::<ArrowEngineData>()
-            .map_err(|_| delta_kernel::KernelError::EngineDataType("ArrowEngineData".to_string()))?
+            .map_err(|_| KernelError::engine_data_type("ArrowEngineData"))?
             .into())
     }
 }
@@ -59,7 +59,7 @@ impl EngineDataArrowExt for KernelResult<Box<dyn EngineData>> {
         Ok(self?
             .into_any()
             .downcast::<ArrowEngineData>()
-            .map_err(|_| delta_kernel::KernelError::EngineDataType("ArrowEngineData".to_string()))?
+            .map_err(|_| KernelError::engine_data_type("ArrowEngineData"))?
             .into())
     }
 }
@@ -197,7 +197,7 @@ impl EngineData for ArrowEngineData {
         // Make sure the caller passed the correct number of column names
         let leaf_types = visitor.selected_column_names_and_types().1;
         if leaf_types.len() != leaf_columns.len() {
-            return Err(KernelError::MissingColumn(format!(
+            return Err(KernelError::missing_column(format!(
                 "Visitor expected {} column names, but caller passed {}",
                 leaf_types.len(),
                 leaf_columns.len()
@@ -239,7 +239,7 @@ impl EngineData for ArrowEngineData {
             match column_map.get(column.as_ref()) {
                 Some(ColumnState::HasGetter(getter)) => getters.push(*getter),
                 _ => {
-                    return Err(KernelError::MissingColumn(format!(
+                    return Err(KernelError::missing_column(format!(
                         "Column {column} not found in the data"
                     )));
                 }
@@ -247,7 +247,7 @@ impl EngineData for ArrowEngineData {
         }
 
         if getters.len() != leaf_columns.len() {
-            return Err(KernelError::MissingColumn(format!(
+            return Err(KernelError::missing_column(format!(
                 "Visitor expected {} leaf columns, but only {} were found in the data",
                 leaf_columns.len(),
                 getters.len()
@@ -286,7 +286,7 @@ impl EngineData for ArrowEngineData {
     ) -> KernelResult<Box<dyn EngineData>> {
         require!(
             selection_vector.len() <= self.len(),
-            KernelError::InvalidSelectionVector(format!(
+            KernelError::invalid_selection_vector(format!(
                 "Selection vector is larger than data length: {} > {}",
                 selection_vector.len(),
                 self.len()
@@ -553,14 +553,14 @@ impl ArrowEngineData {
                 col_as_map().ok_or("map<string, string>")
             }
             data_type => {
-                return Err(KernelError::UnexpectedColumnType(format!(
+                return Err(KernelError::unexpected_column_type(format!(
                     "On {}: Unsupported type {data_type}",
                     ColumnName::new(path)
                 )));
             }
         };
         result.map_err(|type_name| {
-            KernelError::UnexpectedColumnType(format!(
+            KernelError::unexpected_column_type(format!(
                 "Type mismatch on {}: expected {}, got {}",
                 ColumnName::new(path),
                 type_name,

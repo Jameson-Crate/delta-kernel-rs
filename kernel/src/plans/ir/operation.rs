@@ -55,7 +55,7 @@ pub enum IoOperation {
     ///
     /// Returns [`PlanResult::Unit`](crate::plans::PlanResult::Unit) on success. If `overwrite`
     /// is false and the file already exists, the executor should return
-    /// [`KernelError::FileAlreadyExists`](crate::KernelError::FileAlreadyExists).
+    /// [`crate::KernelErrorCondition::FileAlreadyExists`].
     WriteBytes {
         url: Url,
         data: Bytes,
@@ -69,8 +69,8 @@ pub enum IoOperation {
     /// Atomically copy a file from `source` to `destination`.
     ///
     /// The copy must be atomic: if `destination` already exists, the executor should return
-    /// [`KernelError::FileAlreadyExists`](crate::KernelError::FileAlreadyExists) without modifying
-    /// it. Returns [`PlanResult::Unit`](crate::plans::PlanResult::Unit) on success.
+    /// [`crate::KernelErrorCondition::FileAlreadyExists`] without modifying it. Returns
+    /// [`PlanResult::Unit`](crate::plans::PlanResult::Unit) on success.
     AtomicCopy { source: Url, destination: Url },
     /// Read the footer of a Parquet file.
     ///

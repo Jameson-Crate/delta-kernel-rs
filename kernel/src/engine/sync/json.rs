@@ -88,7 +88,7 @@ mod tests {
     use url::Url;
 
     use super::*;
-    use crate::KernelError;
+    use crate::KernelErrorCondition;
     use crate::arrow::array::{RecordBatch, StringArray};
     use crate::arrow::datatypes::{DataType as ArrowDataType, Field, Schema as ArrowSchema};
 
@@ -156,7 +156,13 @@ mod tests {
             assert_eq!(json, vec![json!({"dog": "seb"}), json!({"dog": "tia"})]);
         } else {
             // Verify the second write fails with FileAlreadyExists error
-            assert!(matches!(result, Err(KernelError::FileAlreadyExists(_))));
+            assert!(matches!(
+                &(result),
+                Err(kernel_error) if matches!(
+                    kernel_error.condition(),
+                    KernelErrorCondition::FileAlreadyExists(_)
+                )
+            ));
         }
 
         Ok(())
