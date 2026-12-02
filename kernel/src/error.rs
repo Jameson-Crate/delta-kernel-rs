@@ -241,6 +241,11 @@ impl From<SnapshotHintError> for KernelError {
     }
 }
 
+/// The condition of a Kernel implementation error.
+///
+/// Use [`KernelError::condition`] to classify an error independently of its diagnostics.
+pub type KernelErrorCondition = KernelError;
+
 /// All the types of errors that the kernel can run into
 #[non_exhaustive]
 #[derive(thiserror::Error, Debug)]
@@ -575,6 +580,11 @@ pub enum KernelError {
 
 // Convenience constructors for KernelError types that take a String argument
 impl KernelError {
+    /// Returns the condition independently of attached backtraces.
+    pub fn condition(&self) -> &KernelErrorCondition {
+        self.without_backtrace()
+    }
+
     pub(crate) fn scalar_conversion(
         expected: impl Into<String>,
         actual: impl Into<String>,

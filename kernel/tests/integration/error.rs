@@ -4,7 +4,8 @@ use std::io;
 use std::num::{IntErrorKind, ParseIntError};
 
 use delta_kernel::{
-    DeltaError, DeltaErrorParameter, Error, KernelError, KernelResult, KernelResultIterator, Result,
+    DeltaError, DeltaErrorParameter, Error, KernelError, KernelErrorCondition, KernelResult,
+    KernelResultIterator, Result,
 };
 use rstest::rstest;
 
@@ -92,4 +93,15 @@ fn test_error_trait_bounds() {
     assert_error::<Error>();
     assert_error::<DeltaError>();
     assert_parameter::<DeltaErrorParameter>();
+}
+
+#[test]
+fn test_condition_ignores_backtrace_wrapper() {
+    let error = KernelError::Backtraced {
+        source: Box::new(KernelError::file_not_found("missing.parquet")),
+        backtrace: Box::new(Backtrace::disabled()),
+    };
+    assert!(
+        matches!(error.condition(), KernelErrorCondition::FileNotFound(path) if path == "missing.parquet")
+    );
 }
