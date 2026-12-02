@@ -1312,7 +1312,7 @@ mod tests {
                 .downcast_ref::<KernelError>()
                 .unwrap();
             assert!(
-                matches!(source, KernelError::DeletionVector(message) if message.contains(path.as_str()) && message.contains("99"))
+                matches!(source.condition(), crate::KernelErrorCondition::DeletionVector(message) if message.contains(path.as_str()) && message.contains("99"))
             );
             let info = DvInfo {
                 deletion_vector: Some(descriptor),
@@ -1371,7 +1371,7 @@ mod tests {
                 .downcast_ref::<KernelError>()
                 .unwrap();
             assert!(
-                matches!(source, KernelError::DeletionVector(message) if message.contains(path.as_str()) && message.contains("CRC32"))
+                matches!(source.condition(), crate::KernelErrorCondition::DeletionVector(message) if message.contains(path.as_str()) && message.contains("CRC32"))
             );
         }
     }

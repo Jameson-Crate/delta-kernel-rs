@@ -19,7 +19,7 @@ use delta_kernel::table_features::ColumnMappingMode;
 use delta_kernel::transaction::UpdateTableOperation;
 use delta_kernel::transaction::create_table::create_table;
 use delta_kernel::transaction::data_layout::DataLayout;
-use delta_kernel::{Error, KernelError};
+use delta_kernel::{Error, KernelError, KernelErrorCondition};
 use rstest::rstest;
 use serde_json::json;
 use test_utils::{
@@ -1208,7 +1208,7 @@ async fn empty_create_then_add_column(
         .downcast_ref::<KernelError>()
         .unwrap();
     assert!(
-        matches!(source.without_backtrace(), KernelError::Generic(message)
+        matches!(source.condition(), KernelErrorCondition::Generic(message)
         if message.contains("ALTER TABLE ADD COLUMN"))
     );
     let write_state_err = v0

@@ -881,7 +881,10 @@ mod tests {
             false, /* cdf_enabled */
         )
         .unwrap_err();
-        assert!(matches!(err, KernelError::InvalidProtocol(_)));
+        assert!(matches!(
+            err.condition(),
+            crate::KernelErrorCondition::InvalidProtocol(_)
+        ));
         assert!(err.to_string().contains("maxColumnId"));
     }
 

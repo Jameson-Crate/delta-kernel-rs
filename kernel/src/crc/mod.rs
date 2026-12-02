@@ -1762,7 +1762,10 @@ mod tests {
         };
         let err = CrcRaw::try_from(&crc).unwrap_err();
         assert!(
-            matches!(err, crate::KernelError::ChecksumWriteUnsupported(_)),
+            matches!(
+                err.condition(),
+                crate::KernelErrorCondition::ChecksumWriteUnsupported(_)
+            ),
             "expected ChecksumWriteUnsupported, got: {err:?}"
         );
     }

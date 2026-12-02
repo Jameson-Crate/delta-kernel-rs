@@ -8,7 +8,7 @@ use delta_kernel::engine::arrow_data::EngineDataArrowExt as _;
 use delta_kernel::expressions::{Predicate as Pred, expr};
 use delta_kernel::schema::schema_ref;
 use delta_kernel::table_changes::TableChanges;
-use delta_kernel::{KernelError, PredicateRef, Version};
+use delta_kernel::{KernelError, KernelErrorCondition, PredicateRef, Version};
 use itertools::Itertools;
 use test_utils::{
     add_commit, create_default_engine, create_default_engine_with_batch, create_table,
@@ -447,7 +447,7 @@ fn invalid_range_end_before_start() {
         .downcast_ref::<KernelError>()
         .unwrap();
     assert!(
-        matches!(source.without_backtrace(), KernelError::Generic(message)
+        matches!(source.condition(), KernelErrorCondition::Generic(message)
         if message == "Failed to build LogSegment: start_version cannot be greater than end_version")
     );
 }

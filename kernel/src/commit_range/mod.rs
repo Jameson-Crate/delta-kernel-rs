@@ -359,12 +359,12 @@ impl CommitActionsIterator {
 
 /// Adds commit-version context while preserving protocol error kinds and typed cancellation.
 fn with_version_context(version: Version, err: KernelError) -> KernelError {
-    match err {
-        KernelError::Cancelled => KernelError::Cancelled,
-        KernelError::Unsupported(msg) => {
+    match err.condition() {
+        crate::KernelErrorCondition::Cancelled => KernelError::Cancelled,
+        crate::KernelErrorCondition::Unsupported(msg) => {
             KernelError::Unsupported(format!("commit v={version}: {msg}"))
         }
-        KernelError::InvalidProtocol(msg) => {
+        crate::KernelErrorCondition::InvalidProtocol(msg) => {
             KernelError::InvalidProtocol(format!("commit v={version}: {msg}"))
         }
         other => KernelError::generic(format!("commit v={version}: {other}")),
@@ -540,8 +540,8 @@ mod tests {
             .downcast_ref::<KernelError>()
             .unwrap();
         assert!(matches!(
-            source.without_backtrace(),
-            KernelError::Generic(message) if message == "Duplicate partition column: 'p'"
+            source.condition(),
+            crate::KernelErrorCondition::Generic(message) if message == "Duplicate partition column: 'p'"
         ));
     }
 
@@ -911,11 +911,11 @@ mod tests {
     #[rstest::rstest]
     #[case::too_high_reader_version(
         r#"{"protocol":{"minReaderVersion":99,"minWriterVersion":99}}"#,
-        |err: &KernelError| matches!(err, KernelError::Unsupported(_)),
+        |err: &KernelError| matches!(err.condition(), crate::KernelErrorCondition::Unsupported(_)),
     )]
     #[case::too_low_reader_version(
         r#"{"protocol":{"minReaderVersion":0,"minWriterVersion":1}}"#,
-        |err: &KernelError| matches!(err, KernelError::InvalidProtocol(_)),
+        |err: &KernelError| matches!(err.condition(), crate::KernelErrorCondition::InvalidProtocol(_)),
     )]
     #[tokio::test]
     async fn test_commits_errors_on_unsupported_reader_version(
@@ -1487,7 +1487,7 @@ mod tests {
             Some(expected) => {
                 let error = files.next().unwrap().unwrap_err();
                 assert!(
-                    matches!(error.without_backtrace(), KernelError::MissingVersion(actual) if *actual == expected),
+                    matches!(error.condition(), crate::KernelErrorCondition::MissingVersion(actual) if *actual == expected),
                     "{error:?}"
                 );
             }
@@ -1528,8 +1528,8 @@ mod tests {
             Some(expected) => {
                 let error = files.next().unwrap().unwrap_err();
                 assert!(matches!(
-                    error.without_backtrace(),
-                    KernelError::StartVersionNotFound { requested: 7, earliest }
+                    error.condition(),
+                    crate::KernelErrorCondition::StartVersionNotFound { requested: 7, earliest }
                         if *earliest == expected
                 ));
             }

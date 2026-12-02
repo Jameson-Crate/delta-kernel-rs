@@ -488,8 +488,8 @@ fn original_stats_require_originals_even_with_compaction_coverage(
     if omit_covered_originals {
         let error = segment.stats().unwrap_err();
         assert!(matches!(
-            error.without_backtrace(),
-            KernelError::OriginalCommitsUnavailable { start_version: 0, end_version }
+            error.condition(),
+            crate::KernelErrorCondition::OriginalCommitsUnavailable { start_version: 0, end_version }
                 if *end_version == segment.end_version
         ));
     } else {
@@ -1306,8 +1306,10 @@ async fn table_changes_fails_with_larger_start_version_than_end(
         .unwrap()
         .downcast_ref::<KernelError>()
         .unwrap();
-    assert!(matches!(source, KernelError::Generic(message)
-        if message == "Failed to build LogSegment: start_version cannot be greater than end_version"));
+    assert!(
+        matches!(source.condition(), crate::KernelErrorCondition::Generic(message)
+        if message == "Failed to build LogSegment: start_version cannot be greater than end_version")
+    );
 }
 
 #[test_log::test(rstest::rstest)]
@@ -2818,7 +2820,10 @@ fn test_validate_listed_log_file_cached_fields_match_location() {
         ..Default::default()
     })
     .unwrap_err();
-    assert!(matches!(err, KernelError::InvalidLogPath(_)));
+    assert!(matches!(
+        err.condition(),
+        crate::KernelErrorCondition::InvalidLogPath(_)
+    ));
 }
 
 #[test]
@@ -2956,7 +2961,10 @@ fn test_try_new_crc_rejects_non_crc_path() {
         None,
     )
     .unwrap_err();
-    assert!(matches!(err, KernelError::InvalidLogPath(_)));
+    assert!(matches!(
+        err.condition(),
+        crate::KernelErrorCondition::InvalidLogPath(_)
+    ));
 }
 
 #[test]
@@ -3576,7 +3584,10 @@ fn test_log_segment_commit_contiguity_rejects_version_overflow() {
 fn test_log_segment_checkpoint_gap_rejects_version_overflow() {
     let commit = create_log_path("file:///_delta_log/00000000000000000000.json");
     let err = validate_checkpoint_commit_gap(Some(Version::MAX), &[commit]).unwrap_err();
-    assert!(matches!(err, KernelError::InvalidCheckpoint(_)));
+    assert!(matches!(
+        err.condition(),
+        crate::KernelErrorCondition::InvalidCheckpoint(_)
+    ));
     assert!(
         err.to_string()
             .contains("checkpoint version 18446744073709551615 is the maximum supported version")
@@ -5789,8 +5800,8 @@ async fn original_commit_paths_require_only_the_requested_range(
             let error = paths.unwrap_err();
             let expected_start = after.or(checkpoint).map_or(0, |v| v + 1);
             assert!(matches!(
-                error.without_backtrace(),
-                KernelError::OriginalCommitsUnavailable { start_version, end_version: 5 }
+                error.condition(),
+                crate::KernelErrorCondition::OriginalCommitsUnavailable { start_version, end_version: 5 }
                     if *start_version == expected_start
             ));
         }
@@ -5934,7 +5945,7 @@ async fn test_segment_crc_filtering(
     {
         let error = result.unwrap_err();
         assert!(
-            matches!(error.without_backtrace(), KernelError::MissingVersion(v) if *v == case.crc_version + 1)
+            matches!(error.condition(), crate::KernelErrorCondition::MissingVersion(v) if *v == case.crc_version + 1)
         );
         return;
     }
@@ -6586,7 +6597,9 @@ fn snapshot_missing_endpoint_preserves_kernel_error(
     let Error::Kernel(error) = error else {
         panic!("expected Kernel error")
     };
-    assert!(matches!(error.without_backtrace(), KernelError::MissingVersion(v) if *v == missing));
+    assert!(
+        matches!(error.condition(), crate::KernelErrorCondition::MissingVersion(v) if *v == missing)
+    );
 }
 
 #[rstest]

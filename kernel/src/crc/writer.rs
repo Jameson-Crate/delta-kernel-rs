@@ -288,7 +288,10 @@ mod tests {
         } else {
             let err = result.unwrap_err();
             assert!(
-                matches!(err, KernelError::ChecksumWriteUnsupported(_)),
+                matches!(
+                    err.condition(),
+                    crate::KernelErrorCondition::ChecksumWriteUnsupported(_)
+                ),
                 "expected ChecksumWriteUnsupported, got: {err:?}"
             );
         }

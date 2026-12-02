@@ -1315,8 +1315,10 @@ mod tests {
             .with_schema_changes(std::iter::from_fn(|| None::<SchemaOperation>))
             .unwrap_err();
 
-        assert!(matches!(&error, KernelError::Generic(message)
-            if message == "with_schema_changes requires at least one schema operation"));
+        assert!(
+            matches!(&error.condition(), crate::KernelErrorCondition::Generic(message)
+            if message == "with_schema_changes requires at least one schema operation")
+        );
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1387,8 +1389,10 @@ mod tests {
             .update_table(operation, "test-engine", true)
             .with_schema_changes([])
             .unwrap_err();
-        assert!(matches!(&error, KernelError::Generic(message)
-            if message == "with_schema_changes requires at least one schema operation"));
+        assert!(
+            matches!(&error.condition(), crate::KernelErrorCondition::Generic(message)
+            if message == "with_schema_changes requires at least one schema operation")
+        );
     }
 
     #[apply(schema_validation_tables_and_operations)]
@@ -1505,8 +1509,10 @@ mod tests {
             1
         );
         let error = builder.with_schema_changes([]).unwrap_err();
-        assert!(matches!(&error, KernelError::Generic(message)
-            if message == "with_schema_changes requires at least one schema operation"));
+        assert!(
+            matches!(&error.condition(), crate::KernelErrorCondition::Generic(message)
+            if message == "with_schema_changes requires at least one schema operation")
+        );
     }
 
     #[test]

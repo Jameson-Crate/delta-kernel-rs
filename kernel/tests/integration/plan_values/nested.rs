@@ -10,7 +10,7 @@ use delta_kernel::delta_kernel_derive::{
 use delta_kernel::engine::arrow_conversion::TryIntoArrow;
 use delta_kernel::expressions::StructData;
 use delta_kernel::schema::ToSchema;
-use delta_kernel::{KernelError, KernelResult};
+use delta_kernel::{KernelError, KernelErrorCondition, KernelResult};
 use rstest::rstest;
 use test_utils::IntoArray;
 
@@ -153,8 +153,8 @@ where
     if expected.is_none() || (present && child_present && id.is_none()) {
         let field = if expected.is_none() { "nested" } else { "id" };
         assert!(matches!(
-            actual.unwrap_err().without_backtrace(),
-            KernelError::InvalidStructData(message) if message.contains(field)
+            actual.unwrap_err().condition(),
+            KernelErrorCondition::InvalidStructData(message) if message.contains(field)
         ));
     } else {
         assert_eq!(actual?, vec![expected.unwrap()]);
@@ -189,8 +189,8 @@ fn supported_nested_schemas_accept_empty_sources_and_propagate_stream_errors<T: 
     let actual = convert(batches);
     if source == 2 {
         assert!(matches!(
-            actual.unwrap_err().without_backtrace(),
-            KernelError::Generic(message) if message == "late nested error"
+            actual.unwrap_err().condition(),
+            KernelErrorCondition::Generic(message) if message == "late nested error"
         ));
     } else {
         assert!(actual?.is_empty());

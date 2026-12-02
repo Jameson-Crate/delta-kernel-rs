@@ -29,7 +29,7 @@ fn test_error_preserves_kernel_display_and_source(#[case] kernel: KernelError) {
         (None, None) => {}
         _ => panic!("source changed when wrapping the kernel error"),
     }
-    if let KernelError::GenericError { .. } = kernel {
+    if let KernelErrorCondition::GenericError { .. } = kernel.condition() {
         let source = error.source().unwrap().downcast_ref::<io::Error>().unwrap();
         assert_eq!(source.to_string(), "read failed");
     }
@@ -82,7 +82,7 @@ fn test_kernel_error_without_backtrace(#[case] wrapper_count: usize) {
     }
 
     assert!(
-        matches!(error.without_backtrace(), KernelError::FileNotFound(path) if path == "missing.parquet")
+        matches!(error.condition(), KernelErrorCondition::FileNotFound(path) if path == "missing.parquet")
     );
 }
 

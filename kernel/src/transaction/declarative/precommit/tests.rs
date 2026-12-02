@@ -34,7 +34,10 @@ fn assert_result(result: KernelResult<()>, expected_error: Option<&str>) -> Kern
     if let Some(message) = expected_error {
         let error = result.unwrap_err();
         assert!(
-            matches!(error, KernelError::InvalidTransactionState(_)),
+            matches!(
+                error.condition(),
+                crate::KernelErrorCondition::InvalidTransactionState(_)
+            ),
             "{error}"
         );
         assert!(error.to_string().contains(message), "{error}");

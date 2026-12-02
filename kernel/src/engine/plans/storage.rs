@@ -89,8 +89,8 @@ mod tests {
     use url::Url;
 
     use super::PlanBasedStorageHandler;
+    use crate::StorageHandler as _;
     use crate::engine::sync::plan::SyncPlanExecutor;
-    use crate::{KernelError, StorageHandler as _};
 
     fn make_handler() -> PlanBasedStorageHandler {
         PlanBasedStorageHandler::new(Arc::new(SyncPlanExecutor::default()))
@@ -172,7 +172,10 @@ mod tests {
         let err = storage
             .put(&url, bytes::Bytes::from_static(b"second"), false)
             .unwrap_err();
-        assert!(matches!(err, KernelError::FileAlreadyExists(_)));
+        assert!(matches!(
+            err.condition(),
+            crate::KernelErrorCondition::FileAlreadyExists(_)
+        ));
 
         // With `overwrite = true`, the second write succeeds.
         storage
@@ -194,6 +197,9 @@ mod tests {
         // Errors on missing file
         let url = Url::from_file_path(tmp.path().join("missing.json")).unwrap();
         let err = make_handler().head(&url).unwrap_err();
-        assert!(matches!(err, KernelError::FileNotFound(_)));
+        assert!(matches!(
+            err.condition(),
+            crate::KernelErrorCondition::FileNotFound(_)
+        ));
     }
 }

@@ -8,7 +8,7 @@ use delta_kernel::delta_kernel_derive::{
 };
 use delta_kernel::expressions::{Scalar, StructData, TryFromStructRows};
 use delta_kernel::schema::{ColumnNamesAndTypes, SchemaRef, ToSchema, schema};
-use delta_kernel::{KernelError, KernelResult};
+use delta_kernel::{KernelError, KernelErrorCondition, KernelResult};
 use rstest::rstest;
 use test_utils::{IntoArray, assert_result_error_with_message};
 
@@ -200,8 +200,8 @@ where
     match expected {
         Some(expected) => assert_eq!(actual?, expected),
         None => assert!(matches!(
-            actual.unwrap_err().without_backtrace(),
-            KernelError::ScalarConversion(_)
+            actual.unwrap_err().condition(),
+            KernelErrorCondition::ScalarConversion(_)
         )),
     }
     Ok(())
@@ -223,7 +223,7 @@ fn named_collections_use_manual_decoders(
     batches.push(Err(KernelError::generic("late decoder error")));
     let error = collect(batches).unwrap_err();
     assert!(matches!(
-        error.without_backtrace(), KernelError::Generic(message)
+        error.condition(), KernelErrorCondition::Generic(message)
             if message == "decoder rejected row"
     ));
 }

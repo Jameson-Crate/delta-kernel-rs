@@ -306,7 +306,10 @@ mod tests {
             .build(engine.as_ref(), Box::new(FileSystemCommitter::new()))?;
         let executor = SyncPlanExecutor::default().get_scoped();
         let error = txn.commit_declarative(&executor).unwrap_err();
-        assert!(matches!(&error, KernelError::Unsupported(_)));
+        assert!(matches!(
+            &error.condition(),
+            crate::KernelErrorCondition::Unsupported(_)
+        ));
         assert!(error.to_string().contains("not implemented"));
         Ok(())
     }

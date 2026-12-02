@@ -110,7 +110,7 @@ impl LogHistoryError {
             Self::Internal {
                 source: Some(source),
                 ..
-            } if matches!(source.as_ref(), crate::KernelError::Cancelled)
+            } if matches!((source.as_ref()).condition(), crate::KernelErrorCondition::Cancelled)
         )
     }
 
@@ -174,9 +174,15 @@ mod tests {
         assert_eq!(error.is_cancelled(), cancelled);
         let error = KernelError::from(error);
         if cancelled {
-            assert!(matches!(error, KernelError::Cancelled));
+            assert!(matches!(
+                error.condition(),
+                crate::KernelErrorCondition::Cancelled
+            ));
         } else {
-            assert!(matches!(error, KernelError::LogHistory(_)));
+            assert!(matches!(
+                error.condition(),
+                crate::KernelErrorCondition::LogHistory(_)
+            ));
         }
     }
 }

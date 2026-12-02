@@ -2639,7 +2639,10 @@ mod tests {
         let expr = Expr::unary(UnaryExpressionOp::UriEncodeFileLocation, col!("n"));
         let err = evaluate_expression(&expr, &batch, None).unwrap_err();
         assert!(
-            matches!(err, KernelError::InvalidExpressionEvaluation(_)),
+            matches!(
+                err.condition(),
+                crate::KernelErrorCondition::InvalidExpressionEvaluation(_)
+            ),
             "{err}"
         );
     }
@@ -2655,7 +2658,10 @@ mod tests {
         let expr = Expr::unary(op, col!("s"));
         let err = evaluate_expression(&expr, &batch, Some(&DataType::INTEGER)).unwrap_err();
         assert!(
-            matches!(err, KernelError::InvalidExpressionEvaluation(_)),
+            matches!(
+                err.condition(),
+                crate::KernelErrorCondition::InvalidExpressionEvaluation(_)
+            ),
             "{err}"
         );
     }
@@ -2705,7 +2711,10 @@ mod tests {
                 .unwrap();
         let err = evaluate_predicate(&Pred::has_uri_scheme(col!("n")), &batch, false).unwrap_err();
         assert!(
-            matches!(err, KernelError::InvalidExpressionEvaluation(_)),
+            matches!(
+                err.condition(),
+                crate::KernelErrorCondition::InvalidExpressionEvaluation(_)
+            ),
             "{err}"
         );
     }
@@ -5072,8 +5081,8 @@ mod tests {
         let err = cast_column(values, target, CastMode::Strict).unwrap_err();
         assert!(
             matches!(
-                err.without_backtrace(),
-                KernelError::InvalidExpressionEvaluation(_)
+                err.condition(),
+                crate::KernelErrorCondition::InvalidExpressionEvaluation(_)
             ),
             "{err}"
         );

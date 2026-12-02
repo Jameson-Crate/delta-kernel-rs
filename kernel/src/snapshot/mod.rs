@@ -614,8 +614,8 @@ impl Snapshot {
             Some((crc, crc_source)) => PmResolution::from_crc(crc, *crc_source),
             None => log_segment
                 .read_protocol_metadata_opt(engine, base_crc.as_ref())
-                .map_err(|error| {
-                    match (error.without_backtrace(), log_segment.checkpoint_version) {
+                .map_err(
+                    |error| match (error.condition(), log_segment.checkpoint_version) {
                         (KernelError::FileNotFound(_), Some(checkpoint)) => {
                             Error::Delta(DeltaError::log_file_not_found(
                                 log_segment.end_version,
@@ -625,8 +625,8 @@ impl Snapshot {
                             ))
                         }
                         _ => Error::Kernel(error),
-                    }
-                })
+                    },
+                )
                 .inspect_err(|_| {
                     emit_protocol_metadata_load_failure(metric_context, pm_start.elapsed())
                 })?,
@@ -1736,8 +1736,8 @@ impl Snapshot {
             .and_then(|result| file_meta_from_batches(result.into_data()?))
         {
             Ok(file_meta) => Ok(file_meta),
-            Err(error) => match error.without_backtrace() {
-                KernelError::FileNotFound(path) => {
+            Err(error) => match error.condition() {
+                crate::KernelErrorCondition::FileNotFound(path) => {
                     let config = self.table_configuration().metadata().configuration();
                     Err(Error::Delta(DeltaError::truncated_transaction_log(
                         path.clone(),
@@ -3136,8 +3136,10 @@ mod tests {
         let err = snapshot
             .get_domain_metadata("delta.domain3", &engine, None)
             .unwrap_err();
-        assert!(matches!(err, KernelError::Generic(msg) if
-                msg == "User DomainMetadata are not allowed to use system-controlled 'delta.*' domain"));
+        assert!(
+            matches!(err.condition(), crate::KernelErrorCondition::Generic(msg) if
+                msg == "User DomainMetadata are not allowed to use system-controlled 'delta.*' domain")
+        );
 
         assert_eq!(
             snapshot.get_domain_metadata_internal("delta.domain3", &engine, None)?,

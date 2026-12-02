@@ -1480,7 +1480,7 @@ mod tests {
     fn test_geo_parse_scalar_unsupported(#[case] ptype: PrimitiveType) {
         let err = ptype.parse_scalar("anything").unwrap_err();
         assert!(
-            matches!(err, KernelError::Unsupported(_)),
+            matches!(err.condition(), crate::KernelErrorCondition::Unsupported(_)),
             "expected Unsupported, got: {err:?}"
         );
     }
@@ -2178,12 +2178,12 @@ mod tests {
         let scalar = Scalar::interval_year_month(months, dtype);
         if dtype == IntervalYearToMonthType::IntervalYear && months % MONTHS_PER_YEAR != 0 {
             assert!(matches!(
-                payload.unwrap_err(),
-                KernelError::InvalidInterval(_)
+                (payload.unwrap_err()).condition(),
+                crate::KernelErrorCondition::InvalidInterval(_)
             ));
             assert!(matches!(
-                scalar.unwrap_err(),
-                KernelError::InvalidInterval(_)
+                (scalar.unwrap_err()).condition(),
+                crate::KernelErrorCondition::InvalidInterval(_)
             ));
             return;
         }
@@ -2203,7 +2203,7 @@ mod tests {
         let err =
             Scalar::interval_year_month(months, IntervalYearToMonthType::IntervalYear).unwrap_err();
         assert!(
-            matches!(err, KernelError::InvalidInterval(message) if message.contains("not divisible by 12"))
+            matches!(err.condition(), crate::KernelErrorCondition::InvalidInterval(message) if message.contains("not divisible by 12"))
         );
     }
 
@@ -2292,12 +2292,12 @@ mod tests {
         );
         if micros % dtype.unit_micros() != 0 {
             assert!(matches!(
-                payload.unwrap_err(),
-                KernelError::InvalidInterval(_)
+                (payload.unwrap_err()).condition(),
+                crate::KernelErrorCondition::InvalidInterval(_)
             ));
             assert!(matches!(
-                scalar.unwrap_err(),
-                KernelError::InvalidInterval(_)
+                (scalar.unwrap_err()).condition(),
+                crate::KernelErrorCondition::InvalidInterval(_)
             ));
             assert!(
                 deserialized_data
@@ -2407,7 +2407,7 @@ mod tests {
         let primitive = PrimitiveType::interval_year_month(dtype);
         let err = primitive.parse_scalar(literal).unwrap_err();
         assert!(
-            matches!(err, KernelError::ParseError(raw, ty) if raw == literal && ty == DataType::interval_year_month(dtype))
+            matches!(err.condition(), crate::KernelErrorCondition::ParseError(raw, ty) if raw == literal && *ty == DataType::interval_year_month(dtype))
         );
     }
 
@@ -2430,7 +2430,7 @@ mod tests {
             .parse_scalar(literal)
             .unwrap_err();
         assert!(
-            matches!(err, KernelError::ParseError(raw, ty) if raw == literal && ty == DataType::interval_day_time(dtype))
+            matches!(err.condition(), crate::KernelErrorCondition::ParseError(raw, ty) if raw == literal && *ty == DataType::interval_day_time(dtype))
         );
     }
 
@@ -2604,7 +2604,7 @@ mod tests {
         ] {
             let err = parse_year_month_interval(literal, year_month).unwrap_err();
             assert!(
-                matches!(err, KernelError::ParseError(raw, ty) if raw == literal && ty == DataType::interval_year_month(year_month))
+                matches!(err.condition(), crate::KernelErrorCondition::ParseError(raw, ty) if raw == literal && *ty == DataType::interval_year_month(year_month))
             );
         }
         let second = IntervalDayToSecondType::IntervalSecond;
@@ -2614,7 +2614,7 @@ mod tests {
         ] {
             let err = parse_day_time_interval(literal, second).unwrap_err();
             assert!(
-                matches!(err, KernelError::ParseError(raw, ty) if raw == literal && ty == DataType::interval_day_time(second))
+                matches!(err.condition(), crate::KernelErrorCondition::ParseError(raw, ty) if raw == literal && *ty == DataType::interval_day_time(second))
             );
         }
     }

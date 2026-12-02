@@ -747,8 +747,10 @@ impl<'a, D: Deduplicator> AddRemoveDedupVisitor<'a, D> {
                     self.state_info.column_mapping_mode,
                 )
                 .inspect_err(|error| {
-                    self.partition_parse_failed =
-                        matches!(error.without_backtrace(), KernelError::ParseError(..));
+                    self.partition_parse_failed = matches!(
+                        error.condition(),
+                        crate::KernelErrorCondition::ParseError(..)
+                    );
                 })?
             }
             _ => Default::default(),
@@ -1101,17 +1103,18 @@ impl ParallelLogReplayProcessor for ScanLogReplayProcessor {
         // This step transforms all Adds, including those superseded by Removes (dead Adds).
         // The transform for a dead Add may fail because it may have a different partition column
         // type. In that case, we get a ParseError and retry after deduplication.
-        let (pre_dedup_transform_result, pre_dedup_selection) =
-            match self.transform_and_data_skip(actions.as_ref(), is_log_batch) {
-                Ok((transformed_actions, pre_dedup_selection)) => {
-                    (Ok(transformed_actions), pre_dedup_selection)
-                }
-                Err(err) if matches!(err.without_backtrace(), KernelError::ParseError(..)) => {
-                    should_retry_transform_and_data_skip = true;
-                    (Err(err), vec![true; actions.len()])
-                }
-                Err(err) => return Err(Error::Kernel(err)),
-            };
+        let (pre_dedup_transform_result, pre_dedup_selection) = match self
+            .transform_and_data_skip(actions.as_ref(), is_log_batch)
+        {
+            Ok((transformed_actions, pre_dedup_selection)) => {
+                (Ok(transformed_actions), pre_dedup_selection)
+            }
+            Err(err) if matches!(err.condition(), crate::KernelErrorCondition::ParseError(..)) => {
+                should_retry_transform_and_data_skip = true;
+                (Err(err), vec![true; actions.len()])
+            }
+            Err(err) => return Err(Error::Kernel(err)),
+        };
 
         // Step 2: Run deduplication visitor on RAW batch (needs add.path, remove.path, etc.)
         let deduplicator = CheckpointDeduplicator::try_new(
@@ -1217,17 +1220,18 @@ impl ScanLogReplayProcessor {
         // with ISNULL guards that keep rows with missing stats. For partition values, the
         // predicate is wrapped with OR(NOT is_add, pred) via guard_for_removes, so non-Add
         // rows always pass the partition filter regardless of null partition values.
-        let (pre_dedup_transform_result, pre_dedup_selection) =
-            match self.transform_and_data_skip(actions.as_ref(), is_log_batch) {
-                Ok((transformed_actions, pre_dedup_selection)) => {
-                    (Ok(transformed_actions), pre_dedup_selection)
-                }
-                Err(err) if matches!(err.without_backtrace(), KernelError::ParseError(..)) => {
-                    should_retry_transform_and_data_skip = true;
-                    (Err(err), vec![true; actions.len()])
-                }
-                Err(err) => return Err(Error::Kernel(err)),
-            };
+        let (pre_dedup_transform_result, pre_dedup_selection) = match self
+            .transform_and_data_skip(actions.as_ref(), is_log_batch)
+        {
+            Ok((transformed_actions, pre_dedup_selection)) => {
+                (Ok(transformed_actions), pre_dedup_selection)
+            }
+            Err(err) if matches!(err.condition(), crate::KernelErrorCondition::ParseError(..)) => {
+                should_retry_transform_and_data_skip = true;
+                (Err(err), vec![true; actions.len()])
+            }
+            Err(err) => return Err(Error::Kernel(err)),
+        };
 
         // Step 2: Run deduplication visitor on RAW batch (needs add.path, remove.path, etc.)
         let deduplicator = FileActionDeduplicator::new(
@@ -1669,7 +1673,7 @@ mod tests {
                 .downcast_ref::<KernelError>()
                 .unwrap();
             assert!(
-                matches!(source.without_backtrace(), KernelError::ParseError(value, DataType::Primitive(_)) if value == raw)
+                matches!(source.condition(), crate::KernelErrorCondition::ParseError(value, DataType::Primitive(_)) if value == raw)
             );
         }
     }

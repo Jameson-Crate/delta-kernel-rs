@@ -1828,7 +1828,7 @@ async fn write_checksum_on_log_starting_above_zero(
     let unsupported = matches!(
         &result,
         Err(Error::Kernel(error))
-            if matches!(error.without_backtrace(), KernelError::ChecksumWriteUnsupported(_))
+            if matches!(error.condition(), crate::KernelErrorCondition::ChecksumWriteUnsupported(_))
     );
     assert_eq!(unsupported, expect_unsupported, "{result:?}");
     assert_result_error_with_message(result, expected_error);

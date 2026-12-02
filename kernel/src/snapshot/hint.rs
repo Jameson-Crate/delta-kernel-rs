@@ -1159,8 +1159,8 @@ mod tests {
         }
         // Then whole-segment operations still reject missing original commits.
         assert!(matches!(
-            hinted.log_segment_stats().unwrap_err().without_backtrace(),
-            KernelError::OriginalCommitsUnavailable { end_version: 3, .. }
+            hinted.log_segment_stats().unwrap_err().condition(),
+            crate::KernelErrorCondition::OriginalCommitsUnavailable { end_version: 3, .. }
         ));
         assert_result_error_with_message(hinted.checkpoint(engine, None), missing_originals);
         // When reading the timestamp, then the latest original commit or a current ICT CRC is
@@ -1173,8 +1173,8 @@ mod tests {
         } else {
             let error = reader.get_timestamp(engine).unwrap_err();
             assert!(matches!(
-                error.without_backtrace(),
-                KernelError::OriginalCommitsUnavailable {
+                error.condition(),
+                crate::KernelErrorCondition::OriginalCommitsUnavailable {
                     start_version: 3,
                     end_version: 3
                 }
@@ -1506,10 +1506,10 @@ mod tests {
         } else {
             let error = result.unwrap_err();
             assert!(matches!(
-                error,
-                KernelError::SnapshotHint(source)
+                error.condition(),
+                crate::KernelErrorCondition::SnapshotHint(source)
                     if matches!(
-                        &*source,
+                        &**source,
                         SnapshotHintError::LogPathOutsideRoot { path, log_root }
                             if path == supplied && log_root == LOG_ROOT
                     )

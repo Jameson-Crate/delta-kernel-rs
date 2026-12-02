@@ -436,7 +436,13 @@ mod tests {
     #[case::unparseable_absolute("http://[bad/a.png", "must parse as a URL")]
     fn test_resolve_file_uri_rejects(#[case] uri: &str, #[case] reason: &str) {
         let err = resolve_file_uri(&root(), uri).unwrap_err();
-        assert!(matches!(err, KernelError::UnsupportedFileUri(_)), "{err:?}");
+        assert!(
+            matches!(
+                err.condition(),
+                crate::KernelErrorCondition::UnsupportedFileUri(_)
+            ),
+            "{err:?}"
+        );
         let err = err.to_string();
         assert!(err.contains("Unsupported file uri"), "{err}");
         assert!(err.contains(reason), "{err}");
@@ -565,7 +571,10 @@ mod tests {
     fn test_write_location_uri_prefix_rejects(#[case] value: &str, #[case] reason: &str) {
         let err = write_location_uri_prefix(&root(), Some(value)).unwrap_err();
         assert!(
-            matches!(err, KernelError::UnsupportedReferencedFilePath(_)),
+            matches!(
+                err.condition(),
+                crate::KernelErrorCondition::UnsupportedReferencedFilePath(_)
+            ),
             "{err:?}"
         );
         let err = err.to_string();
@@ -647,7 +656,10 @@ mod tests {
     fn test_new_referenced_file_path_rejects_unsupported_extension(#[case] extension: &str) {
         let err = new_referenced_file_path(&root(), None, Some(extension)).unwrap_err();
         assert!(
-            matches!(err, KernelError::UnsupportedReferencedFilePath(_)),
+            matches!(
+                err.condition(),
+                crate::KernelErrorCondition::UnsupportedReferencedFilePath(_)
+            ),
             "{err:?}"
         );
         let err = err.to_string();

@@ -1369,8 +1369,8 @@ fn public_evaluator_root_nulls_reject_non_nullable_void_output() {
         panic!("expected non-nullable output to reject root nulls");
     };
     assert!(matches!(
-        error.without_backtrace(),
-        KernelError::Arrow(ArrowError::InvalidArgumentError(_))
+        error.condition(),
+        crate::KernelErrorCondition::Arrow(ArrowError::InvalidArgumentError(_))
     ));
 }
 
@@ -1943,7 +1943,7 @@ fn test_geo_append_null_unsupported(#[case] dt: KernelDataType) {
         Box::new(crate::arrow::array::BinaryBuilder::new());
     let err = Scalar::append_null(builder.as_mut(), &dt, 1).unwrap_err();
     assert!(
-        matches!(err, KernelError::Unsupported(_)),
+        matches!(err.condition(), crate::KernelErrorCondition::Unsupported(_)),
         "expected Unsupported, got: {err:?}"
     );
 }

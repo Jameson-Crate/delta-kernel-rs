@@ -584,8 +584,8 @@ mod apply_schema_validation_tests {
         };
         assert!(
             matches!(
-                error.without_backtrace(),
-                KernelError::Arrow(ArrowError::InvalidArgumentError(_))
+                error.condition(),
+                crate::KernelErrorCondition::Arrow(ArrowError::InvalidArgumentError(_))
             ),
             "{error:?}"
         );

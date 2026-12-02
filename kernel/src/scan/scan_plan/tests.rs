@@ -1560,7 +1560,10 @@ fn test_declarative_metadata_scan_plan_no_executor_returns_unsupported() -> Resu
     )
     .unwrap_err();
 
-    assert!(matches!(err, KernelError::Unsupported(_)));
+    assert!(matches!(
+        err.condition(),
+        crate::KernelErrorCondition::Unsupported(_)
+    ));
 
     let scan = snapshot
         .scan_builder()

@@ -318,8 +318,8 @@ async fn write_state_acknowledgement_depends_on_column_defaults(
             .write_state()
             .expect_err("inspecting defaults must not implicitly acknowledge them");
         assert!(matches!(
-            &error,
-            delta_kernel::KernelError::InvalidTransactionState(_)
+            &error.condition(),
+            delta_kernel::KernelErrorCondition::InvalidTransactionState(_)
         ));
         assert!(error.to_string().contains("ack_column_defaults"));
 

@@ -1491,10 +1491,16 @@ mod tests {
 
             // Then: the specific error is returned before I/O and no result is cached.
             if sidecar_bytes < 0 {
-                assert!(matches!(error, KernelError::Generic(_)), "{error}");
+                assert!(
+                    matches!(error.condition(), crate::KernelErrorCondition::Generic(_)),
+                    "{error}"
+                );
             } else {
                 assert!(
-                    matches!(error, KernelError::InvalidCheckpoint(_)),
+                    matches!(
+                        error.condition(),
+                        crate::KernelErrorCondition::InvalidCheckpoint(_)
+                    ),
                     "{error}"
                 );
             }

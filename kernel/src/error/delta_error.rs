@@ -618,7 +618,7 @@ mod tests {
 
         // THEN: the payload and optional backtrace retain their original allocations, and an
         // error without a backtrace does not acquire a backtrace wrapper during extraction.
-        let KernelError::Generic(payload) = kernel.without_backtrace() else {
+        let KernelError::Generic(payload) = kernel.condition() else {
             panic!("expected retained payload");
         };
         assert_eq!(payload, "retained payload");
@@ -629,7 +629,10 @@ mod tests {
             };
             assert!(std::ptr::eq(backtrace.as_ref(), original_backtrace));
         } else {
-            assert!(matches!(kernel, KernelError::Generic(_)));
+            assert!(matches!(
+                kernel.condition(),
+                crate::KernelErrorCondition::Generic(_)
+            ));
         }
     }
 
@@ -716,7 +719,7 @@ mod tests {
                 .unwrap();
             assert!(matches!(source, KernelError::Backtraced { .. }));
             assert_eq!(
-                source.without_backtrace().to_string(),
+                source.condition().to_string(),
                 "Generic delta kernel error: original scan cause"
             );
         } else if source_kind == 2 {

@@ -2364,7 +2364,7 @@ mod tests {
             .unwrap()
             .downcast_ref::<KernelError>()
             .unwrap();
-        let KernelError::MalformedJson(source) = source.without_backtrace() else {
+        let KernelError::MalformedJson(source) = source.condition() else {
             panic!("expected original JSON error")
         };
         let original = serde_json::from_str::<StructType>(&metadata.schema_string).unwrap_err();
@@ -2388,7 +2388,7 @@ mod tests {
         };
         assert!(
             matches!(metadata.parse_schema().unwrap_err(), Error::Kernel(error)
-            if matches!(error.without_backtrace(), KernelError::MalformedJson(_)))
+            if matches!(error.condition(), crate::KernelErrorCondition::MalformedJson(_)))
         );
         let ordinary = serde_json::from_str::<StructType>(schema_string).unwrap_err();
         assert!(ordinary.to_string().contains("expected a boolean"));
@@ -2452,7 +2452,7 @@ mod tests {
         let Error::Kernel(error) = metadata.parse_schema().unwrap_err() else {
             panic!("expected Kernel error")
         };
-        let KernelError::MalformedJson(actual) = error.without_backtrace() else {
+        let KernelError::MalformedJson(actual) = error.condition() else {
             panic!("expected original JSON error")
         };
         assert_eq!(actual.to_string(), original.to_string());
@@ -2479,7 +2479,7 @@ mod tests {
         let Error::Kernel(error) = schema_decode_error(original) else {
             panic!("expected Kernel error for {message}")
         };
-        let KernelError::MalformedJson(actual) = error.without_backtrace() else {
+        let KernelError::MalformedJson(actual) = error.condition() else {
             panic!("expected original JSON error")
         };
         assert_eq!(actual.to_string(), message);
@@ -2534,7 +2534,7 @@ mod tests {
             .unwrap()
             .downcast_ref::<KernelError>()
             .unwrap();
-        let KernelError::Schema(actual) = source.without_backtrace() else {
+        let KernelError::Schema(actual) = source.condition() else {
             panic!("expected original schema error")
         };
         assert_eq!(actual, &original.to_string());
@@ -2573,13 +2573,13 @@ mod tests {
                     .unwrap()
                     .downcast_ref::<KernelError>()
                     .unwrap();
-                let KernelError::Schema(actual) = source.without_backtrace() else {
+                let KernelError::Schema(actual) = source.condition() else {
                     panic!("expected original schema error")
                 };
                 assert_eq!(actual, &original.to_string());
             }
             Error::Kernel(error) if !unsupported_first => {
-                let KernelError::MalformedJson(actual) = error.without_backtrace() else {
+                let KernelError::MalformedJson(actual) = error.condition() else {
                     panic!("expected original JSON error")
                 };
                 assert_eq!(actual.to_string(), original.to_string());
@@ -2614,7 +2614,10 @@ mod tests {
                 KernelError::Backtraced { source, .. } => *source,
                 error => error,
             };
-            assert!(matches!(error, KernelError::Schema(_)));
+            assert!(matches!(
+                error.condition(),
+                crate::KernelErrorCondition::Schema(_)
+            ));
         } else {
             result.unwrap();
         }
@@ -2681,7 +2684,10 @@ mod tests {
                 .unwrap()
                 .downcast_ref::<KernelError>()
                 .unwrap();
-            assert!(matches!(source.without_backtrace(), KernelError::Schema(_)));
+            assert!(matches!(
+                source.condition(),
+                crate::KernelErrorCondition::Schema(_)
+            ));
             return;
         }
         let Error::Kernel(error) = error else {
@@ -2694,12 +2700,18 @@ mod tests {
         match expected_error {
             "MalformedJson" => {
                 assert!(
-                    matches!(error, KernelError::MalformedJson(_)),
+                    matches!(
+                        error.condition(),
+                        crate::KernelErrorCondition::MalformedJson(_)
+                    ),
                     "got: {error:?}"
                 )
             }
             "Schema" => {
-                assert!(matches!(error, KernelError::Schema(_)), "got: {error:?}")
+                assert!(
+                    matches!(error.condition(), crate::KernelErrorCondition::Schema(_)),
+                    "got: {error:?}"
+                )
             }
             other => panic!("unknown expected_error discriminant: {other}"),
         }

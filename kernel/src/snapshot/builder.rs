@@ -514,8 +514,8 @@ impl<Mode> SnapshotBuilder<Mode> {
         // TODO(#3421): Move this Delta error classification into validate_catalog_managed_log_tail
         // when CommitRangeBuilder::build and its callers migrate to `Result`.
         validate_catalog_managed_log_tail(version, max_catalog_version, log_tail).map_err(|error| {
-            match error.without_backtrace() {
-                KernelError::LogTailVersionsNotContiguous {
+            match error.condition() {
+                crate::KernelErrorCondition::LogTailVersionsNotContiguous {
                     first_version,
                     second_version,
                 } if first_version
@@ -610,11 +610,13 @@ impl<Mode> SnapshotBuilder<Mode> {
 /// A local root that does not exist becomes `DELTA_PATH_DOES_NOT_EXIST`. Any other failure, such
 /// as a root that is not a directory, stays a Kernel error.
 fn classify_table_root_error(table_root: &str, error: KernelError) -> Error {
-    match error {
-        KernelError::InvalidTableLocation(_) if is_absent_local_path(table_root) => {
+    match error.condition() {
+        crate::KernelErrorCondition::InvalidTableLocation(_)
+            if is_absent_local_path(table_root) =>
+        {
             DeltaError::path_does_not_exist(table_root, Some(Box::new(error))).into()
         }
-        error => error.into(),
+        _ => error.into(),
     }
 }
 
@@ -838,7 +840,10 @@ pub(super) mod tests {
             .unwrap()
             .downcast_ref::<KernelError>()
             .unwrap();
-        assert!(matches!(source.without_backtrace(), KernelError::Schema(_)));
+        assert!(matches!(
+            source.condition(),
+            crate::KernelErrorCondition::Schema(_)
+        ));
 
         Ok(())
     }

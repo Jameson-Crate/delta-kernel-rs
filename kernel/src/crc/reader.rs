@@ -70,15 +70,17 @@ pub(crate) fn read_crc_file_or_none(
 ) -> KernelResult<Option<Arc<Crc>>> {
     match try_read_crc_file(engine, crc_file, metric_context) {
         Ok(crc) => Ok(Some(Arc::new(crc))),
-        Err(error) if matches!(error.without_backtrace(), KernelError::Cancelled) => Err(error),
+        Err(error) if matches!(error.condition(), crate::KernelErrorCondition::Cancelled) => {
+            Err(error)
+        }
         Err(_) => Ok(None),
     }
 }
 
 fn record_storage_failure(error: &KernelError) {
-    record_failure_reason(match error.without_backtrace() {
-        KernelError::FileNotFound(_) => CrcReadFailureReason::NotFound,
-        KernelError::Cancelled => CrcReadFailureReason::Cancelled,
+    record_failure_reason(match error.condition() {
+        crate::KernelErrorCondition::FileNotFound(_) => CrcReadFailureReason::NotFound,
+        crate::KernelErrorCondition::Cancelled => CrcReadFailureReason::Cancelled,
         _ => CrcReadFailureReason::Error,
     });
 }
@@ -343,7 +345,10 @@ mod tests {
         let result = read_crc_file_or_none(&engine, &crc_path, &context);
         if reason == CrcReadFailureReason::Cancelled {
             let error = result.unwrap_err();
-            assert!(matches!(error.without_backtrace(), KernelError::Cancelled));
+            assert!(matches!(
+                error.condition(),
+                crate::KernelErrorCondition::Cancelled
+            ));
             assert_eq!(matches!(error, KernelError::Backtraced { .. }), backtraced);
         } else {
             assert!(result.unwrap().is_none());

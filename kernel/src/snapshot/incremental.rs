@@ -1392,8 +1392,8 @@ mod tests {
             .downcast_ref::<KernelError>()
             .unwrap();
         assert!(matches!(
-            source.without_backtrace(),
-            KernelError::MissingVersion(3)
+            source.condition(),
+            crate::KernelErrorCondition::MissingVersion(3)
         ));
 
         Ok(())

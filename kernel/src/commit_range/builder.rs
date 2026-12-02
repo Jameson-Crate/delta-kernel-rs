@@ -682,9 +682,14 @@ mod tests {
             .expect_err("must error");
         match expected_missing_version {
             Some(version) => {
-                assert!(matches!(err, KernelError::MissingVersion(v) if v == version));
+                assert!(
+                    matches!(err.condition(), crate::KernelErrorCondition::MissingVersion(v) if *v == version)
+                );
             }
-            None => assert!(matches!(err, KernelError::EmptyLog)),
+            None => assert!(matches!(
+                err.condition(),
+                crate::KernelErrorCondition::EmptyLog
+            )),
         }
     }
 
@@ -700,8 +705,8 @@ mod tests {
             .build(&engine)
             .expect_err("must error");
         assert!(matches!(
-            err,
-            KernelError::CommitRange(message)
+            err.condition(),
+            crate::KernelErrorCondition::CommitRange(message)
                 if message.contains("start_version (1) must be <= end_version (0)")
         ));
     }
@@ -722,8 +727,8 @@ mod tests {
             .build(&engine)
             .expect_err("commit at version 1 must be unavailable after checkpoint filtering");
         assert!(matches!(
-            err,
-            KernelError::StartVersionNotFound {
+            err.condition(),
+            crate::KernelErrorCondition::StartVersionNotFound {
                 requested: 1,
                 earliest: 3
             }
@@ -821,7 +826,10 @@ mod tests {
             .build(&engine)
             .unwrap_err();
 
-        assert!(matches!(err, KernelError::MissingVersion(2)));
+        assert!(matches!(
+            err.condition(),
+            crate::KernelErrorCondition::MissingVersion(2)
+        ));
     }
 
     #[rstest::rstest]
@@ -897,8 +905,8 @@ mod tests {
 
         if let Some(expected_error) = expected_error {
             assert!(matches!(
-                result.unwrap_err(),
-                KernelError::MaxCatalogVersion(message) if message.contains(expected_error)
+                (result.unwrap_err()).condition(),
+                crate::KernelErrorCondition::MaxCatalogVersion(message) if message.contains(expected_error)
             ));
         } else {
             let range = result.unwrap();
@@ -934,8 +942,8 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(
-            err,
-            KernelError::LogTailVersionsNotContiguous { .. }
+            err.condition(),
+            crate::KernelErrorCondition::LogTailVersionsNotContiguous { .. }
         ));
     }
 
@@ -988,7 +996,10 @@ mod tests {
             .build(&engine)
             .unwrap_err();
 
-        assert!(matches!(err, KernelError::InvalidLogPath(_)));
+        assert!(matches!(
+            err.condition(),
+            crate::KernelErrorCondition::InvalidLogPath(_)
+        ));
     }
 
     #[test]
@@ -999,14 +1010,20 @@ mod tests {
             .with_max_catalog_version(1)
             .build(&engine)
             .unwrap_err();
-        assert!(matches!(start_err, KernelError::MaxCatalogVersion(_)));
+        assert!(matches!(
+            start_err.condition(),
+            crate::KernelErrorCondition::MaxCatalogVersion(_)
+        ));
 
         let end_err = CommitRange::builder_for(table_root.as_str(), 0)
             .with_end_version(2)
             .with_max_catalog_version(1)
             .build(&engine)
             .unwrap_err();
-        assert!(matches!(end_err, KernelError::MaxCatalogVersion(_)));
+        assert!(matches!(
+            end_err.condition(),
+            crate::KernelErrorCondition::MaxCatalogVersion(_)
+        ));
     }
 
     #[test]

@@ -645,7 +645,7 @@ impl LogSegment {
             )
         })()
         .map_err(|error| {
-            let KernelError::MissingVersion(missing) = error.without_backtrace() else {
+            let KernelError::MissingVersion(missing) = error.condition() else {
                 return Error::Kernel(error);
             };
             // MissingVersion is returned only after sorting and checkpoint filtering succeed.

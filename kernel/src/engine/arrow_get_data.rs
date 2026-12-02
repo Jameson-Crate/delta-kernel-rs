@@ -586,7 +586,10 @@ mod tests {
             .unwrap()
             .visit_with(&mut visitor)
             .expect_err("a null element struct cannot be visited");
-        assert!(matches!(err, KernelError::InvalidStructData(_)));
+        assert!(matches!(
+            err.condition(),
+            crate::KernelErrorCondition::InvalidStructData(_)
+        ));
     }
 
     #[test]

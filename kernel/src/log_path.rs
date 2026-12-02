@@ -69,18 +69,19 @@ impl LogPath {
         } else {
             STAGED_COMMITS_DIR
         };
-        let location = Self::log_file_url(table_root, subdir, filename).map_err(|e| match e {
-            KernelError::InvalidLogPath(_) => invalid_commit_filename(),
-            e => e,
-        })?;
+        let location =
+            Self::log_file_url(table_root, subdir, filename).map_err(|e| match e.condition() {
+                crate::KernelErrorCondition::InvalidLogPath(_) => invalid_commit_filename(),
+                _ => e,
+            })?;
         let log_path = Self::try_new(FileMeta {
             location,
             last_modified,
             size,
         })
-        .map_err(|e| match e {
-            KernelError::InvalidLogPath(_) => invalid_commit_filename(),
-            e => e,
+        .map_err(|e| match e.condition() {
+            crate::KernelErrorCondition::InvalidLogPath(_) => invalid_commit_filename(),
+            _ => e,
         })?;
         require!(log_path.0.version == version, invalid_commit_filename());
         Ok(log_path)
@@ -239,7 +240,13 @@ mod test {
     ) {
         let table_root = Url::from_str(TABLE_ROOT).unwrap();
         let err = LogPath::from_commit_filename(table_root, version, filename, 0, 0).unwrap_err();
-        assert!(matches!(err, KernelError::InvalidLogPath(_)), "{err:?}");
+        assert!(
+            matches!(
+                err.condition(),
+                crate::KernelErrorCondition::InvalidLogPath(_)
+            ),
+            "{err:?}"
+        );
     }
 
     #[rstest]
@@ -275,13 +282,25 @@ mod test {
     fn test_staged_commit_path_creation_failures(#[case] filename: &str) {
         let table_root = Url::from_str(TABLE_ROOT).unwrap();
         let err = LogPath::staged_commit(table_root, filename, 0, 0).unwrap_err();
-        assert!(matches!(err, KernelError::InvalidLogPath(_)), "{err:?}");
+        assert!(
+            matches!(
+                err.condition(),
+                crate::KernelErrorCondition::InvalidLogPath(_)
+            ),
+            "{err:?}"
+        );
     }
 
     #[test]
     fn test_staged_commit_url_rejects_empty_filename() {
         let table_root = Url::from_str(TABLE_ROOT).unwrap();
         let err = LogPath::staged_commit_url(table_root, "").unwrap_err();
-        assert!(matches!(err, KernelError::InvalidLogPath(_)), "{err:?}");
+        assert!(
+            matches!(
+                err.condition(),
+                crate::KernelErrorCondition::InvalidLogPath(_)
+            ),
+            "{err:?}"
+        );
     }
 }

@@ -464,7 +464,10 @@ impl LastCheckpointHint {
         let mut files = storage
             .read_files(vec![(file_path, None)])
             .inspect_err(|err| {
-                if matches!(err, KernelError::FileNotFound(_)) {
+                if matches!(
+                    err.condition(),
+                    crate::KernelErrorCondition::FileNotFound(_)
+                ) {
                     record_read_outcome(LastCheckpointReadOutcome::NotFound);
                 }
             })?;

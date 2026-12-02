@@ -2630,7 +2630,10 @@ mod tests {
         }
         let err = builder.build().unwrap_err();
         assert!(
-            matches!(err, KernelError::InvalidPartitionValues(_)),
+            matches!(
+                err.condition(),
+                crate::KernelErrorCondition::InvalidPartitionValues(_)
+            ),
             "unexpected error: {err}"
         );
         let err = err.to_string();
@@ -2980,7 +2983,10 @@ mod tests {
         };
 
         let error = result.expect_err("invalid internal operation must be rejected");
-        assert!(matches!(&error, KernelError::InvalidTransactionState(_)));
+        assert!(matches!(
+            &error.condition(),
+            crate::KernelErrorCondition::InvalidTransactionState(_)
+        ));
         assert!(error.to_string().contains(expected), "{error}");
         Ok(())
     }

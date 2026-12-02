@@ -253,8 +253,8 @@ fn compaction_input_failure_does_not_publish(#[values(false, true)] corrupt: boo
     })?;
     match snapshot.compact_log(&engine, 0, 3).unwrap_err() {
         Error::Kernel(error) if corrupt => assert!(matches!(
-            error.without_backtrace(),
-            KernelError::Arrow(ArrowError::JsonError(_))
+            error.condition(),
+            crate::KernelErrorCondition::Arrow(ArrowError::JsonError(_))
         )),
         Error::Delta(error) if !corrupt => {
             assert_eq!(error.name(), "DELTA_TRUNCATED_TRANSACTION_LOG");
@@ -320,7 +320,9 @@ fn compaction_maps_missing_file_errors(
         .unwrap()
         .downcast_ref::<KernelError>()
         .unwrap();
-    assert!(matches!(original.without_backtrace(), KernelError::FileNotFound(p) if p == &path));
+    assert!(
+        matches!(original.condition(), crate::KernelErrorCondition::FileNotFound(p) if p == &path)
+    );
     assert!(
         original
             .to_string()

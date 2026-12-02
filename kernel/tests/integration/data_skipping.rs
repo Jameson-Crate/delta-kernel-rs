@@ -32,7 +32,7 @@ use delta_kernel::schema::{
 };
 use delta_kernel::transaction::create_table::create_table;
 use delta_kernel::transaction::data_layout::DataLayout;
-use delta_kernel::{Error, KernelError, Snapshot, SnapshotRef};
+use delta_kernel::{Error, KernelError, KernelErrorCondition, Snapshot, SnapshotRef};
 use rstest::rstest;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -1193,8 +1193,8 @@ async fn scan_with_replace_table_schema_change(
         .downcast_ref::<KernelError>()
         .unwrap();
     assert!(matches!(
-        source.without_backtrace(),
-        KernelError::ParseError(_, _)
+        source.condition(),
+        KernelErrorCondition::ParseError(_, _)
     ));
     Ok(())
 }

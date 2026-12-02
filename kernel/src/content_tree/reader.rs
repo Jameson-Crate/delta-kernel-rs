@@ -752,11 +752,13 @@ impl LeafToAddActions {
                 let location = leaf.file_meta.location.to_string();
                 let context =
                     LeafReadContext::new(engine, &leaf.parent_info, leaf.manifest_dv, ctx)
-                        .map_err(|e| match e {
-                            KernelError::MissingData(msg) => KernelError::missing_data(format!(
-                                "{msg} (leaf manifest '{location}')"
-                            )),
-                            e => e,
+                        .map_err(|e| match e.condition() {
+                            crate::KernelErrorCondition::MissingData(msg) => {
+                                KernelError::missing_data(format!(
+                                    "{msg} (leaf manifest '{location}')"
+                                ))
+                            }
+                            _ => e,
                         })?;
                 Ok(((location, context), leaf.file_meta))
             })

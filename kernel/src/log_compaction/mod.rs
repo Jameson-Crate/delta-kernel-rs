@@ -157,10 +157,10 @@ impl Snapshot {
                     None,
                 )
             })
-            .map_err(|error| match error.without_backtrace() {
-                KernelError::EmptyLog
-                | KernelError::StartVersionNotFound { .. }
-                | KernelError::MissingVersion(_) => {
+            .map_err(|error| match error.condition() {
+                crate::KernelErrorCondition::EmptyLog
+                | crate::KernelErrorCondition::StartVersionNotFound { .. }
+                | crate::KernelErrorCondition::MissingVersion(_) => {
                     Error::Delta(DeltaError::versions_not_contiguous(
                         commits_to_compact.iter().map(|file| file.version),
                         start_version,
