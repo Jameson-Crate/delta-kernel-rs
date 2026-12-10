@@ -717,14 +717,12 @@ impl ScanBuilder {
         let table_schema = self.snapshot.schema();
         // CREATE TABLE accepts an empty schema, but scans require columns to derive row counts.
         if table_schema.num_fields() == 0 {
-            let source = KernelError::generic(
-                "Cannot scan Delta table with empty schema; use ALTER TABLE ADD COLUMN \
+            return Err(KernelError::generic(format!(
+                "Cannot scan Delta table {} with empty schema; use ALTER TABLE ADD COLUMN \
                  to add at least one column before scanning",
-            );
-            return Err(Error::Delta(DeltaError::read_table_without_columns(
                 self.snapshot.table_root(),
-                Some(Box::new(source)),
-            )));
+            ))
+            .into());
         }
 
         // if no schema is provided, use snapshot's entire schema (e.g. SELECT *)
