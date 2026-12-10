@@ -984,12 +984,13 @@ impl StructType {
             // Delta column names are case-insensitive; reject schemas with duplicates that differ
             // only by case.
             let key = field.name.to_lowercase();
-            if !seen_lowercase_names.insert(key) {
-                return Err(KernelError::schema(format!(
+            require!(
+                seen_lowercase_names.insert(key),
+                KernelError::schema(format!(
                     "{DUPLICATE_FIELD_NAME_ERROR_PREFIX}: '{}'",
                     field.name
-                )));
-            }
+                ))
+            );
 
             field_map.insert(field.name.clone(), Arc::new(field));
         }
