@@ -64,7 +64,7 @@ pub(crate) fn read_crc_file_or_none(
 ) -> KernelResult<Option<Arc<Crc>>> {
     match try_read_crc_file(engine, crc_file, metric_context) {
         Ok(crc) => Ok(Some(Arc::new(crc))),
-        Err(error) if matches!(error.without_backtrace(), KernelError::Cancelled) => Err(error),
+        Err(error) if matches!(error, KernelError::Cancelled) => Err(error),
         Err(_) => Ok(None),
     }
 }

@@ -810,7 +810,10 @@ pub(crate) fn partition_value_error(error: KernelError) -> Error {
         Error::Delta(DeltaError::failed_cast_partition_value(
             &value.clone(),
             &data_type.clone(),
-            Some(Box::new(error)),
+            Some(Box::new(KernelError::ParseError(
+                value.clone(),
+                data_type.clone(),
+            ))),
         ))
     } else {
         Error::Kernel(error)

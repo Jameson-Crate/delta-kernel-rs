@@ -69,7 +69,7 @@ macro_rules! prim_array_cmp {
                             $right_arr.data_type())
                         )
                 )
-        }.map_err(KernelError::generic_err);
+        }.map_err(|error| KernelError::generic(format!("Failed to evaluate IN predicate: {error}")));
     };
 }
 
