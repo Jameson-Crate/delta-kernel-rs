@@ -287,9 +287,8 @@ fn validate_partition_columns(metadata: &Metadata, logical_schema: &StructType) 
         }
         require!(
             logical_schema.field(col).is_some(),
-            DeltaError::partition_column_not_found(
+            DeltaError::duplicate_partition_column(
                 col,
-                logical_schema,
                 // TODO(3421): Remove the KernelError generic source following the error migration
                 Some(Box::new(KernelError::generic(format!(
                     "Partition column '{col}' not found in schema"
