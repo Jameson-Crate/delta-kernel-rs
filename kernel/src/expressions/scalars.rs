@@ -56,12 +56,11 @@ impl IntervalYearMonthData {
     ///
     /// Returns an error when a `YEAR` value contains a fractional year.
     pub fn try_new(months: i32, ty: IntervalYearToMonthType) -> KernelResult<Self> {
-        require!(
-            ty != IntervalYearToMonthType::IntervalYear || months % MONTHS_PER_YEAR == 0,
-            KernelError::invalid_interval(format!(
+        if ty == IntervalYearToMonthType::IntervalYear && months % MONTHS_PER_YEAR != 0 {
+            return Err(KernelError::invalid_interval(format!(
                 "interval year value {months} months is not divisible by {MONTHS_PER_YEAR}"
-            ))
-        );
+            )));
+        }
         Ok(Self { months, ty })
     }
 
