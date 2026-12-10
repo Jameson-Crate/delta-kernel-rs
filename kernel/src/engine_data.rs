@@ -33,11 +33,10 @@ pub struct FilteredEngineData {
 impl FilteredEngineData {
     pub fn try_new(data: Box<dyn EngineData>, selection_vector: Vec<bool>) -> KernelResult<Self> {
         if selection_vector.len() > data.len() {
-            return Err(KernelError::InvalidSelectionVector(format!(
-                "Selection vector is larger than data length: {} > {}",
-                selection_vector.len(),
-                data.len()
-            )));
+            return Err(KernelError::SelectionVectorTooLong {
+                selection_length: selection_vector.len(),
+                data_length: data.len(),
+            });
         }
         Ok(Self {
             data,

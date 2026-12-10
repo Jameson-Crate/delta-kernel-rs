@@ -417,6 +417,15 @@ pub enum KernelError {
     #[error("Selection vector is larger than data length: {0}")]
     InvalidSelectionVector(String),
 
+    /// A selection vector contains more entries than the associated engine data has rows.
+    #[error("Selection vector is larger than data length: {selection_length} > {data_length}")]
+    SelectionVectorTooLong {
+        /// Number of entries in the selection vector.
+        selection_length: usize,
+        /// Number of rows in the engine data.
+        data_length: usize,
+    },
+
     /// Transaction state is invalid for the requested operation
     #[error("Invalid transaction state: {0}")]
     InvalidTransactionState(String),
