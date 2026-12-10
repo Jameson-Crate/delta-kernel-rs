@@ -44,6 +44,15 @@ pub struct ColumnDefault<'a> {
 }
 
 impl<'a> ColumnDefault<'a> {
+    /// Parses a column default from SQL and its declared type without constructing field metadata.
+    ///
+    /// SQL that Kernel cannot parse is retained for the connector to evaluate. In that case,
+    /// [`Self::to_scalar`] returns `None`. Non-`NULL` defaults on Variant and File types are
+    /// rejected.
+    pub fn parse(raw_sql: impl Into<String>, data_type: &'a DataType) -> KernelResult<Self> {
+        Self::new(raw_sql.into(), data_type)
+    }
+
     /// Build a `ColumnDefault` from a raw SQL string and the column's declared type.
     ///
     /// Parses `raw_sql` with the built-in SQL parser, targeting `data_type`. A parse failure is
@@ -99,7 +108,9 @@ impl<'a> ColumnDefault<'a> {
             None => Ok(None),
             Some(Expression::Literal(scalar)) => Ok(Some(scalar.clone())),
             Some(other) => Err(KernelError::generic(format!(
-                "kernel cannot evaluate non-literal column default expression: {other:?}"
+                "kernel cannot evaluate non-literal column default expression: {other:?} \
+                 (SQL: {:?}, declared type: {:?})",
+                self.raw_sql, self.data_type
             ))),
         }
     }
