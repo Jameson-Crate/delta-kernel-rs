@@ -108,7 +108,9 @@ impl<'a> ColumnDefault<'a> {
             None => Ok(None),
             Some(Expression::Literal(scalar)) => Ok(Some(scalar.clone())),
             Some(other) => Err(KernelError::generic(format!(
-                "kernel cannot evaluate non-literal column default expression: {other:?}"
+                "kernel cannot evaluate non-literal column default expression: {other:?} \
+                 (SQL: {:?}, declared type: {:?})",
+                self.raw_sql, self.data_type
             ))),
         }
     }
