@@ -84,13 +84,19 @@ let snapshot = drive_workflow_async!(workflow, |request| match request {
 
 `drive_workflow_async!` awaits each step and runs its handler for every request until the workflow
 completes. The handler can use `?` and `.await`. Synchronous drivers use `drive_workflow!`, which
-calls `try_advance`. When no step is ready, `try_advance` returns `KernelError::WouldBlock` instead
-of waiting.
+calls `try_advance`. When no step is ready, `try_advance` returns
+`Error::Kernel(KernelError::WouldBlock)`.
 
-Match on the request variant to get the operation and its `Reply`, then call `reply.send(result)`
-once. If you drop a reply without sending, the waiting operation fails with
-`KernelError::RequestRejected`. The [`Request`] rustdoc lists every variant with the work it asks
-for and the reply it expects.
+Match on the [`Request`] variant and call `reply.send(result)` once. If you drop the reply, the
+waiting operation fails with `Error::Kernel(KernelError::RequestRejected)`.
+
+For a primitive request such as `ReadSmallFile`, send an `EngineResult`. Choose the condition
+Kernel needs for recovery and keep the original error as the source. For example, a missing
+`_last_checkpoint` file needs `EngineErrorCondition::FileNotFound` so Kernel can fall back to
+listing the log. For writes and commits, send a `delta_kernel::Result` and preserve input failures.
+Apply `Error::into_input_error` to failures from advancing the input coroutine and to errors
+yielded by it. This keeps an input failure from looking like a destination conflict or a
+retryable commit failure.
 
 An async driver can serve several requests concurrently: keep awaiting `advance` while earlier
 requests run. You then own the fanout, backpressure, and cancellation policy.
@@ -109,7 +115,7 @@ your own `UpdateTableClient`:
 ```rust,ignore
 use delta_kernel::committer::CommitResponse;
 use delta_kernel::coroutine::{drive_workflow_async, kernel};
-use delta_kernel::{KernelError, KernelResult};
+use delta_kernel::{EngineError, KernelError, KernelResult, Result};
 use delta_kernel_default_engine::AsyncEngineConnector;
 use delta_kernel_unity_catalog::{UCCommitter, coroutine as uc};
 use unity_catalog_delta_client_api::UpdateTableClient;
@@ -119,7 +125,7 @@ async fn run_kernel<C: UpdateTableClient + 'static, O: Send + 'static>(
     committer: &UCCommitter<C>,
     client: &C,
     workflow: kernel::Workflow<'_, O>,
-) -> KernelResult<O> {
+) -> Result<O> {
     Ok(drive_workflow_async!(workflow, |request| match request {
         kernel::Request::Commit(commit, reply) => {
             let workflow = committer.commit_workflow(*commit);
@@ -137,7 +143,7 @@ async fn drive_catalog_workflow<C: UpdateTableClient>(
     connector: &AsyncEngineConnector,
     client: &C,
     workflow: uc::CommitWorkflow<'_>,
-) -> KernelResult<CommitResponse> {
+) -> Result<CommitResponse> {
     Ok(drive_workflow_async!(workflow, |request| {
         serve_catalog(connector, client, request).await?;
     }))
@@ -159,7 +165,7 @@ async fn serve_catalog<C: UpdateTableClient>(
             let result = client
                 .update_table(&target, request)
                 .await
-                .map_err(|e| KernelError::Generic(format!("UC update_table error: {e}")));
+                .map_err(EngineError::external);
             reply.send(result);
             Ok(())
         }
@@ -210,18 +216,18 @@ The [`Page`] rustdoc defines how a page ends the stream.
 
 Workflow entry points take no token. To cancel, drop the workflow or end your driver loop.
 `AsyncEngineConnector::with_cancellation_token` does this for you: it races each drive against a
-Tokio `CancellationToken` and returns `KernelError::Cancelled`.
+Tokio `CancellationToken` and returns `Error::Kernel(KernelError::Cancelled)`.
 
 The two drivers differ in what the cancelled operation reports:
 
 | Driver | What happens | Operation metrics |
 |--------|--------------|-------------------|
-| Engine shim (`build(&engine)`, `build_with_cancellation(&engine, token)`) | A handler returns `KernelError::Cancelled`. Kernel delivers it to the waiting operation, drives the operation to completion, and returns `Cancelled` even if the operation produced a result. | The failure event, such as `SnapshotBuildFailure`. |
+| Engine shim (`build(&engine)`, `build_with_cancellation(&engine, token)`) | The shim reports handler cancellation as `Error::Engine` with condition `Cancelled`, even if the operation would otherwise succeed. | The failure event, such as `SnapshotBuildFailure`. |
 | `AsyncEngineConnector` with a token | Kernel drops the drive at its next suspension point, and in-flight I/O is dropped with it. The operation never sees an error. Kernel logs an `error` event, "workflow was abandoned while suspended". | The success event, such as `SnapshotBuildSuccess`, with the duration up to cancellation. |
 
 A cancelled snapshot build driven by `AsyncEngineConnector` therefore reports `SnapshotBuildSuccess`
 even though no snapshot was built. If your monitoring counts operation outcomes from these events,
-treat `KernelError::Cancelled` from your driver as the authoritative result. To make every
+check `Error::is_cancelled()` on the driver error. To make every
 cancelled operation report a failure event, use the Engine shim. To tear down in-flight I/O
 promptly, use a native driver.
 

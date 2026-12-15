@@ -129,12 +129,9 @@ match commit_result {
         // attempted. Rebase onto the new table state and retry with the same committer.
     }
     CommitResult::Retryable(retryable) => {
-        // Transient I/O error. `retryable.error` gives the underlying cause;
-        // `retryable.transaction` is the original transaction: call
-        // `commit(&engine, &committer)` on it again without rebasing. Kernel
-        // reaches this arm only for `KernelError::IOError`
-        // variants; return other error kinds as-is rather than disguising
-        // them as IOError to force retry.
+        // Retry the original transaction without rebasing. Kernel returns this outcome
+        // for `EngineErrorCondition::Io` from the commit operation. An I/O failure
+        // while producing the input actions propagates as an error.
     }
 }
 ```

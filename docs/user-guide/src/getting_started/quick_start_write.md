@@ -114,10 +114,8 @@ async fn main() -> KernelResult<(), Box<dyn std::error::Error>> {
     let scan = snapshot.scan_builder().build()?;
     let batches: Vec<RecordBatch> = scan
         .execute(Arc::new(engine))?
-        .map(|data| -> KernelResult<RecordBatch> {
-            Ok(data?.try_into_record_batch()?)
-        })
-        .collect::<KernelResult<Vec<_>>>()?;
+        .map(|data| data.try_into_record_batch())
+        .collect::<delta_kernel::Result<Vec<_>>>()?;
     print_batches(&batches)?;
 
     Ok(())

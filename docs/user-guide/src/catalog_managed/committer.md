@@ -17,7 +17,7 @@ Before reading this page, make sure you understand [Catalog-managed tables](./ov
 
 ```rust,ignore
 pub trait Committer: Send {
-    fn commit(&self, engine: &dyn Engine, commit: Commit) -> KernelResult<CommitResponse>;
+    fn commit(&self, engine: &dyn Engine, commit: Commit) -> Result<CommitResponse>;
 
     fn is_catalog_committer(&self) -> bool;
 
@@ -25,7 +25,7 @@ pub trait Committer: Send {
         &self,
         engine: &dyn Engine,
         publish_metadata: PublishMetadata,
-    ) -> KernelResult<()>;
+    ) -> Result<()>;
 }
 ```
 
@@ -114,9 +114,9 @@ The typical implementation follows four steps. Steps 1 and 2 form the body of
 Write the actions to a staged commit file in `_staged_commits/`:
 
 ```rust,ignore
-fn commit(&self, engine: &dyn Engine, commit: Commit) -> KernelResult<CommitResponse> {
+fn commit(&self, engine: &dyn Engine, commit: Commit) -> Result<CommitResponse> {
     // Validate the pairing, then write actions to _staged_commits/<version>.<uuid>.json.
-    // `actions` is already a Box<dyn KernelResultIterator<...>>, so pass it directly.
+    // `actions` is already a Box<dyn ResultIterator<...>>, so pass it directly.
     let (commit_metadata, actions) = commit.try_into_engine_parts(engine, true)?;
     let staged_path = commit_metadata.staged_commit_path()?;
     let written_size = engine
@@ -160,11 +160,11 @@ shape:
 }
 ```
 
-Map your catalog's "another writer won this version" error to `CommitResponse::Conflict { version:
-commit_metadata.version() }` rather than propagating it as an `Err`. Return other errors as
-`Err(...)`. Kernel classifies only `KernelError::IOError` as retryable (surfaced as
-`CommitResult::Retryable`); return `IOError` for transient storage failures and other variants for
-everything else. Do not disguise non-I/O errors as `IOError` to opt into retry semantics.
+If another writer won this version, return
+`CommitResponse::Conflict { version: commit_metadata.version() }`. Propagate failures from the
+commit actions. If you drive the action generator directly, mark its failures with
+`Error::into_input_error`. The imperative commit path returns `CommitResult::Retryable` only
+when the commit operation itself reports `EngineErrorCondition::Io`.
 
 ### Step 3: Mark as catalog committer
 
@@ -186,19 +186,21 @@ Kernel passes the commits to publish as a contiguous ascending batch via
   already copied some entries.
 
 ```rust,ignore
-use delta_kernel::KernelError;
+use delta_kernel::{EngineError, Error};
 
 fn publish(
     &self,
     engine: &dyn Engine,
     publish_metadata: PublishMetadata,
-) -> KernelResult<()> {
+) -> Result<()> {
     for catalog_commit in publish_metadata.commits_to_publish() {
         let src = catalog_commit.location();            // _staged_commits/<v>.<uuid>.json
         let dest = catalog_commit.published_location(); // _delta_log/<v>.json
-        match engine.storage_handler().copy_atomic(src, dest) {
-            Ok(()) | Err(KernelError::FileAlreadyExists(_)) => (), // already published
-            Err(e) => return Err(e),
+        if let Err(error) = engine.storage_handler().copy_atomic(src, dest) {
+            let error = Error::Engine(EngineError::from_legacy(error));
+            if !error.is_file_already_exists() {
+                return Err(error);
+            }
         }
     }
     Ok(())
@@ -212,9 +214,9 @@ catalog's client type and fill in the ratification logic:
 
 ```rust,ignore
 // Imports elided for brevity. In addition to the ones below, you will need
-// Commit, Committer, CommitResponse, PublishMetadata, KernelResult, and Engine from
+// Commit, Committer, CommitResponse, PublishMetadata, Result, and Engine from
 // delta_kernel.
-use delta_kernel::{KernelError, FileMeta};
+use delta_kernel::{EngineError, Error, FileMeta};
 
 pub struct MyCatalogCommitter {
     catalog_client: Arc<MyCatalogClient>,
@@ -222,7 +224,7 @@ pub struct MyCatalogCommitter {
 }
 
 impl Committer for MyCatalogCommitter {
-    fn commit(&self, engine: &dyn Engine, commit: Commit) -> KernelResult<CommitResponse> {
+    fn commit(&self, engine: &dyn Engine, commit: Commit) -> Result<CommitResponse> {
         // 1. Stage: validate the pairing, then write actions to _staged_commits/
         let (commit_metadata, actions) = commit.try_into_engine_parts(engine, true)?;
         let staged_path = commit_metadata.staged_commit_path()?;
@@ -259,13 +261,15 @@ impl Committer for MyCatalogCommitter {
         &self,
         engine: &dyn Engine,
         publish_metadata: PublishMetadata,
-    ) -> KernelResult<()> {
+    ) -> Result<()> {
         for catalog_commit in publish_metadata.commits_to_publish() {
             let src = catalog_commit.location();
             let dest = catalog_commit.published_location();
-            match engine.storage_handler().copy_atomic(src, dest) {
-                Ok(()) | Err(KernelError::FileAlreadyExists(_)) => (),
-                Err(e) => return Err(e),
+            if let Err(error) = engine.storage_handler().copy_atomic(src, dest) {
+                let error = Error::Engine(EngineError::from_legacy(error));
+                if !error.is_file_already_exists() {
+                    return Err(error);
+                }
             }
         }
         Ok(())

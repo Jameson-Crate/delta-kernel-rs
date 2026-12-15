@@ -287,8 +287,8 @@ is not `ArrowEngineData`.
 If you use the default engine, you work with `ArrowEngineData` and never need to implement
 `EngineData` yourself. `EngineDataArrowExt` provides `try_into_record_batch()` for
 converting the opaque `EngineData` trait object back to an Arrow `RecordBatch` for your
-connector's use. This trait is implemented for both `Box<dyn EngineData>` and
-`KernelResult<Box<dyn EngineData>>`, so you can call it directly on scan results.
+connector's use. You can call it on a `Box<dyn EngineData>` or directly on a
+fallible scan result. If the scan failed, the conversion propagates that error.
 
 ## What's next
 

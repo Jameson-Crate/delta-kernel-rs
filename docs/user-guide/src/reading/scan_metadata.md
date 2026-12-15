@@ -46,9 +46,9 @@ For example:
 ```rust,no_run
 # extern crate delta_kernel;
 # use delta_kernel::scan::state::ScanFile;
-# use delta_kernel::{KernelResult, Engine};
+# use delta_kernel::{Result, Engine};
 # fn perform_read(_chunk: &[ScanFile]) {}
-# fn example(scan: &delta_kernel::scan::Scan, engine: &dyn Engine) -> KernelResult<()> {
+# fn example(scan: &delta_kernel::scan::Scan, engine: &dyn Engine) -> Result<()> {
 fn collect_files(files: &mut Vec<ScanFile>, file: ScanFile) {
     files.push(file);
 }
@@ -326,7 +326,7 @@ let token: CancellationTokenRef = my_request_token();
 let scan = snapshot.scan_builder().build()?;
 
 for metadata in scan.scan_metadata_with_cancellation(engine, Some(token))? {
-    let metadata = metadata?; // may yield Err(KernelError::Cancelled) if cancellation stops replay
+    let metadata = metadata?;
     // ... process the batch ...
 }
 ```
@@ -337,8 +337,8 @@ which prevent new I/O after detecting cancellation. An Engine may also interrupt
 flight.
 
 Cancellation can race with successful completion. Work already initiated may complete and its
-results may still be returned. If cancellation stops replay before completion, it surfaces as
-`KernelError::Cancelled` rather than a partial result that appears complete.
+results may still be returned. If cancellation stops replay, `Error::is_cancelled()`
+returns true on the error from the initial call or a later item.
 
 Without a token, Kernel leaves I/O cancellation to your engine's handlers.
 `execute_with_cancellation` covers log replay, data reads, and deletion-vector reads of

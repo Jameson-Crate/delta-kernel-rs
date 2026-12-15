@@ -142,18 +142,17 @@ match txn.commit(&engine, &committer)? {
         // snapshot and retry. UCCommitter does not retry at this level.
     }
     CommitResult::Retryable(_retryable) => {
-        // Transient I/O or server error after the UC HTTP client's own retry
-        // budget was exhausted. Retry the commit from scratch.
+        // The commit operation reported a retryable I/O failure.
+        // Retry the original transaction without rebasing.
     }
 }
 ```
 
 The REST client automatically retries transport-level failures (HTTP 5xx, connection errors)
 according to the retry knobs on `ClientConfigBuilder`. See [Client configuration and
-retries](./overview.md#client-configuration-and-retries).  Once that budget is exhausted,
-`UCCommitter` surfaces the failure as `CommitResult::Retryable`. Transaction-level retries
-(including rebasing after a `CommitResult::Conflicted`) are the connector's responsibility;
-`UCCommitter` does not retry commits itself.
+retries](./overview.md#client-configuration-and-retries). Once that budget is exhausted,
+the HTTP failure propagates as an engine error. Your connector handles transaction retries,
+including rebasing after a `CommitResult::Conflicted`.
 
 Under the hood, `UCCommitter::commit` does two things for versions >= 1:
 
