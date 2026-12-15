@@ -6,7 +6,7 @@ use crate::checkpoint::CheckpointShape;
 #[cfg(test)]
 use crate::coroutine::kernel::run_workflow_with_engine;
 use crate::coroutine::kernel::{Channel, ChannelExt as _};
-use crate::{KernelResult, Snapshot, Version};
+use crate::{Result, Snapshot, Version};
 
 /// Reconciled table state from which metadata replay starts.
 pub(in crate::scan) enum MetadataReplayBase {
@@ -25,7 +25,7 @@ impl MetadataReplayBase {
         snapshot: &Snapshot,
         engine: &dyn Engine,
         planner: &MetadataPlanner<'_>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_engine!(engine, |channel| {
             Self::try_new_with_channel(snapshot, channel, planner)
         })
@@ -36,7 +36,7 @@ impl MetadataReplayBase {
         snapshot: &Snapshot,
         channel: &Channel,
         planner: &MetadataPlanner<'_>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let checkpoint_version = snapshot.log_segment().checkpoint_version;
         // Keep replay eligibility independent of SnapshotCrc's validation.
         if let Some((version, files)) = snapshot
@@ -189,7 +189,7 @@ mod tests {
             .expect("plan executor")
             .execute_op(PlanOperation::QueryPlan(plan))?
             .into_data()?
-            .try_fold(0, |count, batch| -> KernelResult<_> {
+            .try_fold(0, |count, batch| -> Result<_> {
                 Ok(count + batch?.try_into_record_batch()?.num_rows())
             })?;
         assert_eq!(row_count, expected_rows);

@@ -140,7 +140,7 @@ impl<MODE: ExecutionMode> Transaction<UpdateTable, MODE> {
     pub(crate) fn with_manifest_commit(
         &mut self,
         engine: &dyn Engine,
-    ) -> KernelResult<&mut ManifestCommitState> {
+    ) -> crate::Result<&mut ManifestCommitState> {
         run_workflow_with_engine!(engine, |channel| {
             self.with_manifest_commit_with_channel(channel)
         })
@@ -150,12 +150,13 @@ impl<MODE: ExecutionMode> Transaction<UpdateTable, MODE> {
     pub(crate) async fn with_manifest_commit_with_channel(
         &mut self,
         channel: &Channel,
-    ) -> KernelResult<&mut ManifestCommitState> {
+    ) -> crate::Result<&mut ManifestCommitState> {
         match &self.manifest_write {
             Some(ManifestWrite::RootFile(_)) => {
                 return Err(KernelError::invalid_transaction_state(
                     "explicit root manifest and manifest commit are mutually exclusive",
-                ));
+                )
+                .into());
             }
             // Repeated calls reuse the state from the first call.
             Some(ManifestWrite::Commit(_)) => {}
@@ -179,7 +180,8 @@ impl<MODE: ExecutionMode> Transaction<UpdateTable, MODE> {
             Some(ManifestWrite::Commit(state)) => Ok(state),
             _ => Err(KernelError::internal_error(
                 "manifest commit state missing after initialization",
-            )),
+            )
+            .into()),
         }
     }
 }

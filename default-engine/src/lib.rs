@@ -69,13 +69,17 @@ pub(crate) fn stream_future_to_cancellable_iter<U: Send + 'static, E: executor::
 ) -> KernelResult<Box<dyn KernelResultIterator<U>>> {
     let Some(token) = cancellation_token else {
         return Ok(Box::new(BlockingStreamIterator {
-            stream: Some(task_executor.block_on(stream_future)?),
+            stream: Some(
+                task_executor
+                    .block_on(stream_future)
+                    .map_err(filesystem::legacy_storage_error)?,
+            ),
             task_executor,
         }));
     };
     // Race even the initial stream-producing future against cancellation.
     let stream = match block_on_or_cancelled(&task_executor, token.clone(), stream_future) {
-        Some(result) => result?,
+        Some(result) => result.map_err(filesystem::legacy_storage_error)?,
         None => return Err(KernelError::Cancelled),
     };
     Ok(Box::new(CancellableStreamIterator {
@@ -109,12 +113,12 @@ where
 }
 
 struct BlockingStreamIterator<T: Send + 'static, E: executor::TaskExecutor> {
-    stream: Option<BoxStream<'static, T>>,
+    stream: Option<BoxStream<'static, KernelResult<T>>>,
     task_executor: Arc<E>,
 }
 
 impl<T: Send + 'static, E: executor::TaskExecutor> Iterator for BlockingStreamIterator<T, E> {
-    type Item = T;
+    type Item = KernelResult<T>;
 
     fn next(&mut self) -> Option<Self::Item> {
         // Move the stream into the future so we can block on it.
@@ -128,7 +132,7 @@ impl<T: Send + 'static, E: executor::TaskExecutor> Iterator for BlockingStreamIt
             self.stream = Some(stream);
         }
 
-        item
+        item.map(|result| result.map_err(filesystem::legacy_storage_error))
     }
 }
 
@@ -155,7 +159,7 @@ impl<U: Send + 'static, E: executor::TaskExecutor> Iterator for CancellableStrea
                 if item.is_some() {
                     self.stream = Some(stream);
                 }
-                item
+                item.map(|result| result.map_err(filesystem::legacy_storage_error))
             }
             // Cancelled: `stream` was moved into the (now-dropped) future, releasing buffered
             // work. Emit one terminal error; the taken `self.stream` stays `None`, fusing us.

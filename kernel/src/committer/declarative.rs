@@ -11,7 +11,7 @@ use crate::engine_data::TypedGetData as _;
 use crate::expressions::{ColumnName, column_name};
 use crate::plans::{PlanBuilder, RelationRef, ScopedPlanExecutor};
 use crate::schema::DataType;
-use crate::{EngineData, FileMeta, GetData, KernelError, KernelResult, RowVisitor as _};
+use crate::{EngineData, FileMeta, GetData, KernelError, KernelResult, Result, RowVisitor as _};
 
 /// Writes out ordered [`RelationRef`] inputs as JSON and returns metadata for the written file.
 ///
@@ -23,7 +23,7 @@ pub(crate) fn write_commit_json_declarative(
     executor: &dyn ScopedPlanExecutor,
     actions: impl IntoIterator<Item = RelationRef>,
     path: Url,
-) -> KernelResult<FileMeta> {
+) -> Result<FileMeta> {
     let workflow = write_commit_json_declarative_workflow(actions, path);
     drive_with_plan_executor(executor, workflow)
 }
@@ -42,7 +42,7 @@ pub(crate) async fn write_commit_json_declarative_with_channel(
     channel: &Channel,
     actions: impl IntoIterator<Item = RelationRef>,
     path: Url,
-) -> KernelResult<FileMeta> {
+) -> Result<FileMeta> {
     let plan = PlanBuilder::write_json(
         actions.into_iter().map(PlanBuilder::relation_source),
         path.clone(),
@@ -56,8 +56,8 @@ pub(crate) async fn write_commit_json_declarative_with_channel(
 }
 
 async fn file_meta_from_batches(
-    mut batches: impl BoundGenerator<Item = KernelResult<Box<dyn EngineData>>, Output = ()> + Unpin,
-) -> KernelResult<FileMeta> {
+    mut batches: impl BoundGenerator<Item = Result<Box<dyn EngineData>>, Output = ()> + Unpin,
+) -> Result<FileMeta> {
     let mut visitor = FileMetaVisitor::default();
     while let Some(batch) = batches.next().await? {
         let batch = batch?;
@@ -67,7 +67,7 @@ async fn file_meta_from_batches(
     }
     visitor
         .file_meta
-        .ok_or_else(|| KernelError::generic("Commit write returned no file metadata"))
+        .ok_or_else(|| KernelError::generic("Commit write returned no file metadata").into())
 }
 
 #[derive(Default)]

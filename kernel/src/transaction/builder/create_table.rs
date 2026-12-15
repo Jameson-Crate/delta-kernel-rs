@@ -59,7 +59,7 @@ use crate::transaction::create_table::CreateTableTransaction;
 use crate::transaction::data_layout::DataLayout;
 use crate::transaction::{CommitOperation, CreateTable, ExecutionMode, Imperative, Transaction};
 use crate::utils::{current_time_ms, try_parse_uri};
-use crate::{Engine, KernelError, KernelResult};
+use crate::{Engine, KernelError, KernelResult, Result};
 
 /// Table features allowed to be enabled via `delta.feature.*=supported` during CREATE TABLE.
 ///
@@ -174,38 +174,18 @@ async fn ensure_table_does_not_exist_with_channel(
     channel: &Channel,
     delta_log_url: &Url,
     table_path: &str,
-) -> KernelResult<()> {
-    match channel.list_directory(delta_log_url.clone()).await {
-        Ok(mut files) => {
-            // files.next() returns Option<KernelResult<FileMeta>>
-            // - Some(Ok(_)) means a file exists -> table exists
-            // - Some(Err(FileNotFound)) means path doesn't exist -> OK for new table
-            // - Some(Err(other)) means real error -> propagate
-            // - None means empty iterator -> OK for new table
-            match files.next().await? {
-                Some(Ok(_)) => Err(KernelError::TableAlreadyExistsAtPath(
-                    table_path.to_string(),
-                )),
-                Some(Err(KernelError::FileNotFound(_))) | None => {
-                    // Path doesn't exist or empty - OK for new table
-                    Ok(())
-                }
-                Some(Err(e)) => {
-                    // Real error (permissions, network, etc.) - propagate
-                    Err(e)
-                }
-            }
-        }
-        Err(KernelError::FileNotFound(_)) => {
-            // Directory doesn't exist - this is expected for a new table.
-            // The storage layer will create the full path (including _delta_log/)
-            // when the commit writes the first log file via write_json_file().
-            Ok(())
-        }
-        Err(e) => {
-            // Real error - propagate
-            Err(e)
-        }
+) -> Result<()> {
+    // Storage may report a missing directory when opening the listing or polling the first page.
+    let first = async {
+        let mut files = channel.list_directory(delta_log_url.clone()).await?;
+        files.next().await?.transpose()
+    }
+    .await;
+    match first {
+        Ok(Some(_)) => Err(KernelError::TableAlreadyExistsAtPath(table_path.to_string()).into()),
+        Ok(None) => Ok(()),
+        Err(e) if e.is_file_not_found() => Ok(()),
+        Err(e) => Err(e),
     }
 }
 
@@ -1071,7 +1051,7 @@ impl<MODE: ExecutionMode> TransactionBuilder<CreateTable, MODE> {
     /// - Connector commit information does not contain exactly one row
     /// - An application transaction identifier occurs more than once
     #[internal_api]
-    pub(crate) fn build(self, engine: &dyn Engine) -> KernelResult<CreateTableTransaction<MODE>> {
+    pub(crate) fn build(self, engine: &dyn Engine) -> Result<CreateTableTransaction<MODE>> {
         run_workflow_with_engine!(engine, |channel| self.build_with_channel(channel))
     }
 
@@ -1085,17 +1065,14 @@ impl<MODE: ExecutionMode> TransactionBuilder<CreateTable, MODE> {
         static_workflow!(|channel| self.build_with_channel(channel))
     }
 
-    async fn build_with_channel(
-        self,
-        channel: &Channel,
-    ) -> KernelResult<CreateTableTransaction<MODE>> {
+    async fn build_with_channel(self, channel: &Channel) -> Result<CreateTableTransaction<MODE>> {
         self.common_state.validate()?;
 
         // Validate path
         let table_url = try_parse_uri(&self.local_state.path)?;
 
         // Check if table already exists by looking for _delta_log directory
-        let delta_log_url = table_url.join("_delta_log/")?;
+        let delta_log_url = table_url.join("_delta_log/").map_err(KernelError::from)?;
         ensure_table_does_not_exist_with_channel(channel, &delta_log_url, &self.local_state.path)
             .await?;
 
@@ -1207,7 +1184,8 @@ impl<MODE: ExecutionMode> TransactionBuilder<CreateTable, MODE> {
             return Err(KernelError::unsupported(
                 "Setting `delta.generationExpression` column metadata is not supported during \
                  CREATE TABLE",
-            ));
+            )
+            .into());
         }
 
         // Create Transaction<CreateTable> with the effective table configuration
@@ -1312,10 +1290,10 @@ mod tests {
     fn common_builder_state_preserves_data_change_through_empty_commit(
         #[values(false, true)] expected_data_change: bool,
         #[values(false, true)] skip_dedup_validation: bool,
-    ) -> KernelResult<()> {
-        let tempdir = tempfile::tempdir()?;
+    ) -> Result<()> {
+        let tempdir = tempfile::tempdir().map_err(KernelError::from)?;
         let table_path = tempdir.path().join("table");
-        std::fs::create_dir(&table_path)?;
+        std::fs::create_dir(&table_path).map_err(KernelError::from)?;
         let engine = SyncEngine::new();
         let reporter = Arc::new(CapturingReporter::default());
         let _guard = install_thread_local_metrics_reporter(reporter.clone());
@@ -1550,7 +1528,10 @@ mod tests {
         )
         .build(&SyncEngine::new());
 
-        let is_unsupported = matches!(&result, Err(KernelError::Unsupported(_)));
+        let is_unsupported = matches!(
+            &result,
+            Err(crate::Error::Kernel(KernelError::Unsupported(_)))
+        );
         assert!(is_unsupported);
         assert_result_error_with_message(result, "delta.generationExpression");
         Ok(())
@@ -2841,10 +2822,10 @@ mod tests {
     fn build_create_table_txn(
         schema: SchemaRef,
         properties: &[(&str, &str)],
-    ) -> KernelResult<CreateTableTransaction> {
-        let tempdir = tempfile::tempdir()?;
+    ) -> Result<CreateTableTransaction> {
+        let tempdir = tempfile::tempdir().map_err(KernelError::from)?;
         let table_path = tempdir.path().join("table");
-        std::fs::create_dir(&table_path)?;
+        std::fs::create_dir(&table_path).map_err(KernelError::from)?;
         CreateTableTransactionBuilder::new(
             table_path.to_string_lossy(),
             schema,

@@ -18,7 +18,7 @@ use crate::{
     CancellationTokenRef, Engine, EngineData, EvaluationHandler, FileDataReadResultIterator,
     FileMeta, FileSize, FileSlice, FilteredEngineData, JsonHandler, KernelResult,
     KernelResultIterator, ParquetFooter, ParquetHandler, ParquetMultiFileWrite, PredicateRef,
-    SchemaRef, StorageHandler,
+    Result, ResultIterator, SchemaRef, StorageHandler,
 };
 
 /// An engine adapter that supplies a default cancellation token to storage, JSON, and
@@ -199,9 +199,9 @@ impl JsonHandler for ReadHandler<dyn JsonHandler> {
         /// Writes JSON batches without applying read cancellation.
         fn write_json_file(
             path: &Url,
-            data: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
+            data: Box<dyn ResultIterator<FilteredEngineData> + '_>,
             overwrite: bool,
-        ) -> KernelResult<FileSize>;
+        ) -> Result<FileSize>;
     }
 }
 
@@ -222,14 +222,14 @@ impl ParquetHandler for ReadHandler<dyn ParquetHandler> {
     forward_methods! {
         /// Writes Parquet batches without applying read cancellation.
         fn write_parquet_file(
-            location: Url, data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-        ) -> KernelResult<FileSize>;
+            location: Url, data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+        ) -> Result<FileSize>;
 
         /// Writes multiple Parquet files without applying read cancellation.
         fn write_parquet_files(
             write: ParquetMultiFileWrite,
-            data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-        ) -> KernelResult<Vec<(Url, FileSize)>>;
+            data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+        ) -> Result<Vec<(Url, FileSize)>>;
     }
 }
 

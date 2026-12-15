@@ -18,7 +18,7 @@ use crate::log_replay::HasSelectionVector;
 use crate::log_segment::LogSegment;
 use crate::path::ParsedLogPath;
 use crate::table_properties::TableProperties;
-use crate::{Engine, KernelError, KernelResult, SnapshotRef, Version};
+use crate::{Engine, KernelError, KernelResult, Result, SnapshotRef, Version};
 
 /// Determine if log compaction should be performed based on the commit version and
 /// compaction interval.
@@ -103,10 +103,7 @@ impl LogCompactionWriter {
     /// Get an iterator over the compaction data to be written
     ///
     /// Performs action reconciliation for the version range specified in the constructor
-    pub fn compaction_data(
-        &mut self,
-        engine: &dyn Engine,
-    ) -> KernelResult<ActionReconciliationIterator> {
+    pub fn compaction_data(&mut self, engine: &dyn Engine) -> Result<ActionReconciliationIterator> {
         let connector = EngineConnector::new(engine);
         let workflow = workflow!(|channel| self.compaction_data_impl(channel));
         let (data, state) = connector.iterate_prepared_result_coroutine_with_companion(
@@ -136,14 +133,15 @@ impl LogCompactionWriter {
     async fn compaction_data_impl(
         &mut self,
         channel: &Channel,
-    ) -> KernelResult<impl KernelResultGenerator<ActionReconciliationBatch> + 'static + use<>> {
+    ) -> Result<impl KernelResultGenerator<ActionReconciliationBatch> + 'static + use<>> {
         // Validate that the requested version range is within the snapshot's range
         let snapshot_end_version = self.snapshot.version();
         if self.end_version > snapshot_end_version {
             return Err(KernelError::generic(format!(
                 "End version {} exceeds snapshot version {}",
                 self.end_version, snapshot_end_version
-            )));
+            ))
+            .into());
         }
 
         // Create a log segment specifically for the compaction range
@@ -174,7 +172,7 @@ impl LogCompactionWriter {
         // Process actions using the same generator pattern as checkpoints
         // The processor handles reverse chronological processing internally
         let result_iter = actions_iter
-            .map(move |batch| processor.process_actions_batch(batch?))
+            .map(move |batch| Ok(processor.process_actions_batch(batch?)?))
             .filter_ok(HasSelectionVector::has_selected_rows);
 
         Ok(result_iter)

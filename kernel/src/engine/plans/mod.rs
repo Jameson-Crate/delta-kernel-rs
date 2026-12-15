@@ -196,19 +196,26 @@ mod tests {
             .json_handler()
             .write_json_file(&location, Box::new(std::iter::empty()), false)
             .expect_err("no fallback is configured");
-        assert!(matches!(json_err, KernelError::Unsupported(_)));
 
         let parquet_err = engine
             .parquet_handler()
             .write_parquet_file(location.clone(), Box::new(std::iter::empty()))
             .expect_err("no fallback is configured");
-        assert!(matches!(parquet_err, KernelError::Unsupported(_)));
 
         let write = ParquetMultiFileWrite::new(location, "part-", ".parquet", None);
         let files_err = engine
             .parquet_handler()
             .write_parquet_files(write, Box::new(std::iter::empty()))
             .expect_err("no fallback is configured");
-        assert!(matches!(files_err, KernelError::Unsupported(_)));
+        for error in [json_err, parquet_err, files_err] {
+            let crate::Error::Engine(error) = error else {
+                panic!("expected an engine failure")
+            };
+            let source = std::error::Error::source(&error).unwrap();
+            assert!(matches!(
+                source.downcast_ref::<KernelError>(),
+                Some(KernelError::Unsupported(_))
+            ));
+        }
     }
 }

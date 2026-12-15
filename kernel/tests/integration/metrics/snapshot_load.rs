@@ -381,7 +381,7 @@ async fn snapshot_with_log_compaction_emits_expected_metrics() -> delta_kernel::
     let compaction_url = writer.compaction_path().clone();
     let batches: Vec<_> = writer
         .compaction_data(setup_engine.as_ref())?
-        .collect::<KernelResult<Vec<_>>>()?;
+        .collect::<delta_kernel::Result<Vec<_>>>()?;
     let json_bytes = to_json_bytes(batches.into_iter().map(Ok))?;
     let compaction_path = Path::from_url_path(compaction_url.path())
         .map_err(|e| delta_kernel::KernelError::generic(e.to_string()))?;
@@ -626,7 +626,7 @@ fn get_domain_metadata_when_no_latest_crc_incurs_additional_log_replay() -> delt
 // user domain metadata and a SetTransaction.
 async fn setup_table_with_dms_and_set_txns(
     write_crc: bool,
-) -> KernelResult<(Url, tempfile::TempDir)> {
+) -> delta_kernel::Result<(Url, tempfile::TempDir)> {
     let (temp_dir, table_path, engine) = test_table_setup()?;
     let table_url = delta_kernel::try_parse_uri(&table_path)?;
 

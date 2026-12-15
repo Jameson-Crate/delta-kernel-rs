@@ -114,8 +114,8 @@ pub(crate) fn build_collation_stats_read_transform(
 pub(super) fn checkpoint_stats_schema(
     snapshot: &Snapshot,
     binary_stats: SchemaRef,
-    batches: &mut (impl Iterator<Item = KernelResult<ActionReconciliationBatch>> + Send),
-) -> KernelResult<(SchemaRef, Vec<ActionReconciliationBatch>)> {
+    batches: &mut (impl Iterator<Item = crate::Result<ActionReconciliationBatch>> + Send),
+) -> crate::Result<(SchemaRef, Vec<ActionReconciliationBatch>)> {
     let mut batches = batches.into_generator();
     checkpoint_stats_schema_with_channel(snapshot, binary_stats, &mut batches)
         .now_or_never()
@@ -135,9 +135,9 @@ pub(super) async fn checkpoint_stats_schema_with_channel<G>(
     snapshot: &Snapshot,
     binary_stats: SchemaRef,
     batches: &mut G,
-) -> KernelResult<(SchemaRef, Vec<ActionReconciliationBatch>)>
+) -> crate::Result<(SchemaRef, Vec<ActionReconciliationBatch>)>
 where
-    G: BoundGenerator<Item = KernelResult<ActionReconciliationBatch>, Output = ()> + Unpin,
+    G: BoundGenerator<Item = crate::Result<ActionReconciliationBatch>, Output = ()> + Unpin,
 {
     let data_schema = snapshot
         .table_configuration()
@@ -251,7 +251,6 @@ mod tests {
     use crate::actions::{Metadata, Protocol};
     use crate::arrow::array::StringArray;
     use crate::checkpoint::{CHECKPOINT_ACTIONS_SCHEMA_V1, CheckpointWriter};
-    use crate::engine::arrow_utils::to_json_bytes;
     use crate::engine::sync::SyncEngine;
     use crate::engine_data::FilteredEngineData;
     use crate::object_store::DynObjectStore;
@@ -565,7 +564,7 @@ mod tests {
         let mut batches = snapshot
             .log_segment()
             .read_actions(&engine, CHECKPOINT_ACTIONS_SCHEMA_V1.clone())?
-            .map(move |batch| processor.process_actions_batch(batch?));
+            .map(move |batch| Ok(processor.process_actions_batch(batch?)?));
         assert_eq!(
             checkpoint_stats_schema(&snapshot, binary_stats, &mut batches)?.0,
             expected
@@ -684,7 +683,7 @@ mod tests {
                 .execute_op(crate::plans::Operation::QueryPlan(plan))?
                 .into_data()?;
             let actual =
-                json_rows(data.map(|data| data.map(FilteredEngineData::with_all_rows_selected)))?;
+                json_rows(data.map(|data| Ok(FilteredEngineData::with_all_rows_selected(data?))))?;
             assert_eq!(actual.len(), 1);
             let stats_json = actual[0]["add"]["stats"].as_str().unwrap();
             assert_eq!(
@@ -822,7 +821,7 @@ mod tests {
         stats: StructType,
         actions: &[Value],
         write_json: bool,
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         let mut patch = SchemaStructPatchBuilder::new()
             .append_at(["add"], StructField::nullable("stats_parsed", stats));
         if !write_json {
@@ -831,7 +830,8 @@ mod tests {
         let schema = Arc::new(patch.build(&CHECKPOINT_ACTIONS_SCHEMA_V1)?);
         let data = parse_actions(engine, schema, actions)?;
         engine.parquet_handler().write_parquet_file(
-            Url::parse("memory:///_delta_log/00000000000000000000.checkpoint.parquet")?,
+            Url::parse("memory:///_delta_log/00000000000000000000.checkpoint.parquet")
+                .map_err(crate::KernelError::from)?,
             Box::new(std::iter::once(Ok(data))),
         )?;
         Ok(())
@@ -840,7 +840,7 @@ mod tests {
     fn checkpoint_writer(
         snapshot: SnapshotRef,
         engine: &dyn Engine,
-    ) -> KernelResult<CheckpointWriter> {
+    ) -> crate::Result<CheckpointWriter> {
         let schema_context = CheckpointWriter::checkpoint_schema_context(&snapshot, engine)?;
         let read_schema = build_checkpoint_read_schema(
             &schema_context.checkpoint_base_schema,
@@ -856,12 +856,12 @@ mod tests {
     }
 
     fn json_rows(
-        batches: impl Iterator<Item = KernelResult<FilteredEngineData>> + Send,
-    ) -> KernelResult<Vec<Value>> {
-        let bytes = to_json_bytes(batches)?;
+        batches: impl Iterator<Item = crate::Result<FilteredEngineData>> + Send,
+    ) -> crate::Result<Vec<Value>> {
+        let bytes = crate::engine::arrow_utils::encode_json_write(batches)?;
         serde_json::Deserializer::from_slice(&bytes)
             .into_iter::<Value>()
-            .map(|row| row.map_err(Into::into))
+            .map(|row| row.map_err(KernelError::from).map_err(Into::into))
             .collect()
     }
 

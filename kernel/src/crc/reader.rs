@@ -12,7 +12,7 @@ use crate::coroutine::kernel::run_workflow_with_engine;
 use crate::coroutine::kernel::{Channel, ChannelExt as _};
 use crate::metrics::events::CRC_READ_COMPLETED_SPAN;
 use crate::path::{AsUrl as _, ParsedLogPath};
-use crate::{KernelError, KernelResult};
+use crate::{KernelError, Result};
 
 /// Attempt to read and parse a CRC file.
 ///
@@ -24,10 +24,7 @@ use crate::{KernelError, KernelResult};
 ///
 /// Reports metrics: `CrcReadSuccess` or `CrcReadFailure`.
 #[cfg(test)]
-pub(crate) fn try_read_crc_file(
-    engine: &dyn Engine,
-    crc_path: &ParsedLogPath,
-) -> KernelResult<Crc> {
+pub(crate) fn try_read_crc_file(engine: &dyn Engine, crc_path: &ParsedLogPath) -> Result<Crc> {
     run_workflow_with_engine!(engine, |channel| {
         try_read_crc_file_with_channel(channel, crc_path)
     })
@@ -37,14 +34,14 @@ pub(crate) fn try_read_crc_file(
 pub(crate) async fn try_read_crc_file_with_channel(
     channel: &Channel,
     crc_path: &ParsedLogPath,
-) -> KernelResult<Crc> {
+) -> Result<Crc> {
     let url = crc_path.location.as_url().clone();
     let data = channel
         .read_small_file(url, None)
         .await?
         .ok_or_else(|| KernelError::generic("CRC file read returned no data"))?;
     tracing::Span::current().record("bytes_read", data.len() as u64);
-    Crc::try_from_json_bytes(&data, crc_path.version)
+    Ok(Crc::try_from_json_bytes(&data, crc_path.version)?)
 }
 
 /// Read an optional CRC, propagating cancellation and ignoring other read failures.
@@ -55,7 +52,7 @@ pub(crate) async fn try_read_crc_file_with_channel(
 pub(crate) fn read_crc_file_or_none(
     engine: &dyn Engine,
     crc_file: &ParsedLogPath,
-) -> KernelResult<Option<Arc<Crc>>> {
+) -> Result<Option<Arc<Crc>>> {
     run_workflow_with_engine!(engine, |channel| {
         read_crc_file_or_none_with_channel(channel, crc_file)
     })
@@ -64,10 +61,10 @@ pub(crate) fn read_crc_file_or_none(
 pub(crate) async fn read_crc_file_or_none_with_channel(
     channel: &Channel,
     crc_file: &ParsedLogPath,
-) -> KernelResult<Option<Arc<Crc>>> {
+) -> Result<Option<Arc<Crc>>> {
     match try_read_crc_file_with_channel(channel, crc_file).await {
         Ok(crc) => Ok(Some(Arc::new(crc))),
-        Err(KernelError::Cancelled) => Err(KernelError::Cancelled),
+        Err(e) if e.is_cancelled() => Err(e),
         Err(_) => Ok(None),
     }
 }
@@ -115,7 +112,10 @@ mod tests {
         let engine = CancellableEngine::new(&SyncEngine::new(), token);
         let result = read_crc_file_or_none(&engine, &crc_path);
         if cancelled {
-            assert!(matches!(result, Err(KernelError::Cancelled)), "{result:?}");
+            assert!(
+                matches!(result, Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled)),
+                "{result:?}"
+            );
         } else {
             assert_eq!(result.unwrap().map(|crc| crc.version), expected);
         }

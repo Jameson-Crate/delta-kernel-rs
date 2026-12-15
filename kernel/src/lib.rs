@@ -623,7 +623,7 @@ pub(crate) fn create_row(
     engine: &dyn Engine,
     schema: SchemaRef,
     value: impl Into<Scalar>,
-) -> KernelResult<Box<dyn EngineData>> {
+) -> Result<Box<dyn EngineData>> {
     let value = value.into();
     run_workflow_with_engine!(engine, |channel| {
         create_row_with_channel(channel, schema, value)
@@ -635,7 +635,7 @@ pub(crate) async fn create_row_with_channel(
     channel: &Channel,
     schema: SchemaRef,
     value: impl Into<Scalar>,
-) -> KernelResult<Box<dyn EngineData>> {
+) -> Result<Box<dyn EngineData>> {
     let value = value.into();
     channel.create_many(schema, vec![vec![value]]).await
 }
@@ -868,14 +868,15 @@ pub trait JsonHandler: AsAny {
     ///
     /// # Errors
     ///
-    /// Returns [`KernelError::FileAlreadyExists`] when `overwrite` is false and the destination
-    /// exists, or another error when serialization or storage fails.
+    /// Propagate errors from `data` unchanged. Report serialization and storage failures as
+    /// [`Error::Engine`], with [`EngineErrorCondition::FileAlreadyExists`] if the destination
+    /// exists and `overwrite` is false.
     fn write_json_file(
         &self,
         path: &Url,
-        data: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
+        data: Box<dyn ResultIterator<FilteredEngineData> + '_>,
         overwrite: bool,
-    ) -> KernelResult<FileSize>;
+    ) -> Result<FileSize>;
 }
 
 /// Reserved field IDs for metadata columns in Delta tables.
@@ -1124,17 +1125,20 @@ pub trait ParquetHandler: AsAny {
     /// [`ColumnMetadataKey::ColumnMappingNestedIds`]: crate::schema::ColumnMetadataKey::ColumnMappingNestedIds
     /// [Column Mapping]: https://github.com/delta-io/delta/blob/master/PROTOCOL.md#column-mapping
     /// [IcebergCompatV2]: https://github.com/delta-io/delta/blob/master/PROTOCOL.md#iceberg-compatibility-v2
+    ///
+    /// Propagate errors from `data` unchanged. Report writer failures as [`Error::Engine`].
     fn write_parquet_file(
         &self,
         location: url::Url,
-        data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<FileSize>;
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<FileSize>;
 
     /// Writes a stream to zero or more Parquet files using connector-selected file boundaries.
     ///
     /// Empty input produces no files. Every returned URL and size must identify a newly written
     /// file satisfying `write`'s naming constraints, in input order. A successful write must
-    /// consume the complete input stream.
+    /// consume the complete input stream. Propagate errors from `data` unchanged and report
+    /// writer failures as [`Error::Engine`].
     ///
     /// The default implementation writes the entire stream to one file via
     /// [`write_parquet_file`](Self::write_parquet_file), ignoring
@@ -1143,13 +1147,13 @@ pub trait ParquetHandler: AsAny {
     fn write_parquet_files(
         &self,
         write: ParquetMultiFileWrite,
-        data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<Vec<(Url, FileSize)>> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<Vec<(Url, FileSize)>> {
         let mut data = data.peekable();
         if data.peek().is_none() {
             return Ok(Vec::new());
         }
-        let location = write.new_file_url()?;
+        let location = write.new_file_url().map_err(EngineError::from_legacy)?;
         let size = self.write_parquet_file(location.clone(), Box::new(data))?;
         Ok(vec![(location, size)])
     }

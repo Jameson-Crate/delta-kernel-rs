@@ -98,12 +98,14 @@
 //! `try_advance` returns [`KernelError::WouldBlock`] if Kernel suspends without producing a step,
 //! which can only happen if there are outstanding replies.
 //!
-//! Requests, generators, and coroutines fail with [`KernelError`]. A workflow ends in a terminal
-//! error type `E`, which defaults to [`KernelError`], and its drivers return `E`. An operation that
-//! can fail with a [`DeltaError`](crate::DeltaError) chooses the top-level [`Error`](crate::Error)
-//! instead, so that the driver's caller receives the `DeltaError`. `?` in the workflow body
-//! converts each request failure into [`Error::Kernel`](crate::Error::Kernel). Workflow mechanics
-//! and drivers convert their own failures, such as [`KernelError::WouldBlock`], the same way.
+//! The channel returns a [`KernelResult`] for the exchange itself. Dropping a reply rejects the
+//! request with [`KernelError::RequestRejected`]. Sending a reply delivers its payload unchanged.
+//! Primitive operations reply with [`EngineResult`](crate::EngineResult), including at page and
+//! item boundaries. Writes and commits can drive nested Kernel work, so they reply with [`Result`]
+//! to preserve the origin of failures in their inputs.
+//!
+//! Coroutines and generators propagate [`Error`] from both the exchange and the operation. A
+//! workflow can specialize its terminal error type if it can represent [`KernelError`].
 
 use std::future::poll_fn;
 use std::pin::Pin;
@@ -117,16 +119,15 @@ use tracing::{Instrument as _, Span};
 #[internal_api]
 pub(crate) use self::async_ext::AsyncResult;
 pub(crate) use self::async_ext::{AsyncBool, AsyncOption};
-use crate::{KernelError, KernelResult};
+use crate::{Error, KernelError, KernelResult, Result};
 
 /// Independently driven operation that may request connector work before producing a final output.
 ///
 /// The workflow owns its request channel. [`Self::advance`] and [`Self::try_advance`] return each
 /// request as [`WorkflowStep::Request`] and successful completion as [`WorkflowStep::Done`]. The
 /// `'a` lifetime covers any state borrowed by the operation; [`StaticWorkflow`] owns all captured
-/// state. `E` is the terminal error type: the top-level [`Error`](crate::Error) for an operation
-/// that can fail with a [`DeltaError`](crate::DeltaError), and [`KernelError`] otherwise.
-pub struct Workflow<'a, P: Send + 'static, O, E = KernelError> {
+/// state. `E` is the terminal error type and defaults to [`Error`].
+pub struct Workflow<'a, P: Send + 'static, O, E = Error> {
     body: Option<WorkflowFuture<'a, O, E>>,
     requests: Arc<Channel<P>>,
 }
@@ -136,9 +137,8 @@ type WorkflowFuture<'a, O, E> = Pin<Box<dyn Future<Output = KernelResult<O, E>> 
 
 /// A workflow that owns all captured state.
 ///
-/// `E` is the terminal error type: the top-level [`Error`](crate::Error) for an operation that can
-/// fail with a [`DeltaError`](crate::DeltaError), and [`KernelError`] otherwise.
-pub type StaticWorkflow<P, O, E = KernelError> = Workflow<'static, P, O, E>;
+/// `E` is the terminal error type and defaults to [`Error`].
+pub type StaticWorkflow<P, O, E = Error> = Workflow<'static, P, O, E>;
 
 /// Request or completion produced by advancing a [`Workflow`].
 // The request variant is the common case, and boxing `P` would add an allocation to every request.
@@ -238,13 +238,13 @@ impl<'a, P: Send + 'static, Y: Send + 'a, O: Send + 'static> InstrumentedCorouti
     }
 
     /// Tries to advance to the next yielded item, request, or completion without waiting.
-    pub fn try_advance(&mut self) -> KernelResult<CoroutineStep<P, Y, O>> {
+    pub fn try_advance(&mut self) -> Result<CoroutineStep<P, Y, O>> {
         let _guard = self.span.enter();
         self.inner.try_advance()
     }
 
     /// Advances asynchronously to the next yielded item, request, or completion.
-    pub async fn advance(&mut self) -> KernelResult<CoroutineStep<P, Y, O>> {
+    pub async fn advance(&mut self) -> Result<CoroutineStep<P, Y, O>> {
         self.inner.advance().instrument(self.span.clone()).await
     }
 
@@ -274,10 +274,10 @@ impl<'a, P: Send + 'static, Y: Send + 'a, O: Send + 'static> Coroutine<'a, P, Y,
     /// [`Reply::send`] (or dropping them) before calling this method again.
     ///
     /// Calling this method after receiving [`CoroutineStep::Done`] is a logic error.
-    pub fn try_advance(&mut self) -> KernelResult<CoroutineStep<P, Y, O>> {
+    pub fn try_advance(&mut self) -> Result<CoroutineStep<P, Y, O>> {
         match self.poll_step(&mut noop_context()) {
             Poll::Ready(step) => step,
-            Poll::Pending => Err(KernelError::WouldBlock),
+            Poll::Pending => Err(KernelError::WouldBlock.into()),
         }
     }
 
@@ -286,14 +286,11 @@ impl<'a, P: Send + 'static, Y: Send + 'a, O: Send + 'static> Coroutine<'a, P, Y,
     /// requests' [`Reply::send`] (or drop them) to unblock the coroutine.
     ///
     /// Calling this method after receiving [`CoroutineStep::Done`] is a logic error.
-    pub async fn advance(&mut self) -> KernelResult<CoroutineStep<P, Y, O>> {
+    pub async fn advance(&mut self) -> Result<CoroutineStep<P, Y, O>> {
         poll_fn(|context| self.poll_step(context)).await
     }
 
-    fn poll_step(
-        &mut self,
-        context: &mut Context<'_>,
-    ) -> Poll<KernelResult<CoroutineStep<P, Y, O>>> {
+    fn poll_step(&mut self, context: &mut Context<'_>) -> Poll<Result<CoroutineStep<P, Y, O>>> {
         Poll::Ready(match Pin::new(&mut *self.generator).poll_step(context) {
             Poll::Ready(Ok(GeneratorStep::Yield(item))) => Ok(CoroutineStep::Yield(item)),
             Poll::Ready(Ok(GeneratorStep::Done(output))) => Ok(CoroutineStep::Done(output)),
@@ -333,7 +330,7 @@ impl<'a, P: Send + 'static, Y: Send + 'a, O: Send + 'static>
 ///
 /// The `|channel| future` form forwards one future as the workflow body. Use an explicit async
 /// closure for multi-step control flow. A forwarded future keeps its error type, and an explicit
-/// async closure ends in [`KernelError`].
+/// async closure ends in [`Error`].
 #[internal_api]
 macro_rules! workflow {
     ($request:ty, |$channel:ident| $future:expr $(,)?) => {
@@ -350,7 +347,7 @@ macro_rules! workflow {
 ///
 /// The `|channel| future` form forwards one future as the workflow body. Use an explicit async
 /// closure for multi-step control flow. A forwarded future keeps its error type, and an explicit
-/// async closure ends in [`KernelError`].
+/// async closure ends in [`Error`].
 #[internal_api]
 macro_rules! static_workflow {
     ($request:ty, |$channel:ident| $future:expr $(,)?) => {

@@ -34,7 +34,7 @@ use crate::table_features::{
 use crate::table_properties::TableProperties;
 use crate::utils::{require, to_file_size};
 #[cfg(feature = "adaptive-metadata-in-dev")]
-use crate::{Engine, Version, create_row_with_channel};
+use crate::{Engine, Result, Version, create_row_with_channel};
 use crate::{EngineData, FileMeta, KernelError, KernelResult, RowVisitor as _};
 
 const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -1780,7 +1780,7 @@ impl CheckpointAction {
 
     /// Serialize this checkpoint action into a single-row `EngineData`.
     #[internal_api]
-    pub(crate) fn into_engine_data(self, engine: &dyn Engine) -> KernelResult<Box<dyn EngineData>> {
+    pub(crate) fn into_engine_data(self, engine: &dyn Engine) -> Result<Box<dyn EngineData>> {
         run_workflow_with_engine!(engine, |channel| {
             self.into_engine_data_with_channel(channel)
         })
@@ -1790,7 +1790,7 @@ impl CheckpointAction {
     pub(crate) async fn into_engine_data_with_channel(
         self,
         channel: &Channel,
-    ) -> KernelResult<Box<dyn EngineData>> {
+    ) -> Result<Box<dyn EngineData>> {
         create_row_with_channel(
             channel,
             LOG_CHECKPOINT_SCHEMA.clone(),
@@ -3325,7 +3325,7 @@ mod tests {
 
     #[cfg(feature = "adaptive-metadata-in-dev")]
     #[test]
-    fn test_checkpoint_action_scalar_round_trip() -> KernelResult<()> {
+    fn test_checkpoint_action_scalar_round_trip() -> crate::Result<()> {
         let engine = SyncEngine::new();
         let action = sample_checkpoint_action();
         let scalar = action.clone().try_into_scalar()?;
@@ -3356,7 +3356,7 @@ mod tests {
 
     #[cfg(feature = "adaptive-metadata-in-dev")]
     #[test]
-    fn test_checkpoint_action_wire_format() -> KernelResult<()> {
+    fn test_checkpoint_action_wire_format() -> crate::Result<()> {
         // Build the action's engine data, then write it out through the engine JSON writer and
         // pin the exact bytes. This is the only guard on the wire format: element order, camelCase
         // field names, the sidecar `type` discriminator, and the JSON writer's null omission (the
@@ -3402,7 +3402,7 @@ mod tests {
 
     #[cfg(feature = "adaptive-metadata-in-dev")]
     #[test]
-    fn test_checkpoint_action_round_trip_multiple_and_empty_collections() -> KernelResult<()> {
+    fn test_checkpoint_action_round_trip_multiple_and_empty_collections() -> crate::Result<()> {
         // Exercise the write loops and the reader's accumulation for count > 1 (two txns, two
         // domainMetadata, two same-type sidecars) and count 0 (empty domainMetadata sidecars).
         let sidecar = |path: &str| Sidecar {
@@ -3458,7 +3458,7 @@ mod tests {
 
     #[cfg(feature = "adaptive-metadata-in-dev")]
     #[test]
-    fn test_checkpoint_action_round_trip_protocol_with_features() -> KernelResult<()> {
+    fn test_checkpoint_action_round_trip_protocol_with_features() -> crate::Result<()> {
         // A (3, 7) protocol with the same ReaderWriter feature in both lists (required by the
         // read-time feature-consistency check) must survive scalar conversion -> parse.
         let action = CheckpointAction {

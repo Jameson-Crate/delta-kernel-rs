@@ -37,7 +37,7 @@ pub(crate) use self::engine::{
     iterate_result_coroutine_with_engine, run_workflow_with_engine, run_workflow_with_storage,
 };
 pub use self::request::{PlanRequest, Request};
-use crate::{KernelError, KernelResult};
+use crate::{Error, Result};
 
 #[cfg(feature = "internal-api")]
 pub mod channel;
@@ -49,15 +49,13 @@ pub mod request;
 
 /// Kernel workflow that may borrow captured state.
 ///
-/// `E` is the terminal error type: the top-level [`Error`](crate::Error) for an operation that can
-/// fail with a [`DeltaError`](crate::DeltaError), and [`KernelError`] otherwise.
-pub type Workflow<'a, O, E = KernelError> = super::Workflow<'a, Request, O, E>;
+/// The terminal error defaults to [`Error`] so callers can distinguish engine failures.
+pub type Workflow<'a, O, E = Error> = super::Workflow<'a, Request, O, E>;
 
 /// Kernel workflow that owns all captured state.
 ///
-/// `E` is the terminal error type: the top-level [`Error`](crate::Error) for an operation that can
-/// fail with a [`DeltaError`](crate::DeltaError), and [`KernelError`] otherwise.
-pub type StaticWorkflow<O, E = KernelError> = super::StaticWorkflow<Request, O, E>;
+/// The terminal error defaults to [`Error`] so callers can distinguish engine failures.
+pub type StaticWorkflow<O, E = Error> = super::StaticWorkflow<Request, O, E>;
 
 /// Request or completion from a Kernel [`Workflow`].
 pub type WorkflowStep<O> = super::WorkflowStep<Request, O>;
@@ -74,12 +72,12 @@ pub type StaticInstrumentedCoroutine<Y, O = ()> = super::StaticInstrumentedCorou
 /// Yield, request, or completion from a Kernel [`Coroutine`].
 pub type CoroutineStep<Y, O = ()> = super::CoroutineStep<Request, Y, O>;
 
-/// Unstarted Kernel result stream that yields `KernelResult<T>` items and completes with `O`.
+/// Unstarted Kernel result stream that yields `Result<T>` items and completes with `O`.
 ///
 /// Polling may fail before an item is yielded, each yielded item may independently be an error,
 /// and `O` is returned only after successful terminal completion.
 pub trait KernelResultGenerator<T, O = ()>:
-    super::Generator<Request, Item = KernelResult<T>, Output = O>
+    super::Generator<Request, Item = Result<T>, Output = O>
 where
     T: Send,
     O: Send + 'static,
@@ -88,7 +86,7 @@ where
 
 impl<G, T, O> KernelResultGenerator<T, O> for G
 where
-    G: super::Generator<Request, Item = KernelResult<T>, Output = O>,
+    G: super::Generator<Request, Item = Result<T>, Output = O>,
     T: Send,
     O: Send + 'static,
 {

@@ -14,7 +14,7 @@ use crate::schema::{ColumnName, MapType, ToSchema, column_name, schema_ref};
 use crate::struct_patch::ProjectionStructPatchBuilder;
 use crate::utils::require;
 use crate::{
-    DataType, EngineData, Expression, ExpressionRef, KernelError, KernelResult,
+    DataType, EngineData, Expression, ExpressionRef, KernelError, KernelResult, Result,
     create_row_with_channel,
 };
 
@@ -106,7 +106,7 @@ impl<STATE> Transaction<STATE, Imperative> {
         &self,
         engine: &dyn Engine,
         kernel_commit_info: CommitInfo,
-    ) -> KernelResult<Box<dyn EngineData>> {
+    ) -> Result<Box<dyn EngineData>> {
         run_workflow_with_engine!(engine, |channel| {
             self.generate_commit_info_with_channel(channel, kernel_commit_info)
         })
@@ -116,7 +116,7 @@ impl<STATE> Transaction<STATE, Imperative> {
         &self,
         channel: &Channel,
         kernel_commit_info: CommitInfo,
-    ) -> KernelResult<Box<dyn EngineData>> {
+    ) -> Result<Box<dyn EngineData>> {
         match &self.engine_commit_info {
             Some((engine_commit_info, engine_commit_info_schema)) => {
                 require!(
@@ -124,6 +124,7 @@ impl<STATE> Transaction<STATE, Imperative> {
                     KernelError::invalid_transaction_state(
                         "Connector commit info must contain exactly one row",
                     )
+                    .into()
                 );
                 let kernel_schema = CommitInfo::to_schema();
                 let mut commit_info = kernel_commit_info;
@@ -203,11 +204,7 @@ impl RowVisitor for CommitInfoTagsVisitor {
         (NAMES.as_slice(), TYPES.as_slice())
     }
 
-    fn visit<'a>(
-        &mut self,
-        row_count: usize,
-        getters: &[&'a dyn GetData<'a>],
-    ) -> Result<(), KernelError> {
+    fn visit<'a>(&mut self, row_count: usize, getters: &[&'a dyn GetData<'a>]) -> KernelResult<()> {
         require!(
             row_count == 1,
             KernelError::invalid_transaction_state(

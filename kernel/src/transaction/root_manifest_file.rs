@@ -14,7 +14,7 @@ use crate::log_segment::DomainMetadataMap;
 use crate::snapshot::SnapshotRef;
 use crate::table_configuration::TableConfiguration;
 use crate::utils::require;
-use crate::{FileMeta, KernelResult, Version, version_as_i64};
+use crate::{FileMeta, Result, Version, version_as_i64};
 
 /// A pointer to an on-disk root manifest file to be committed as the table's content root via a
 /// `checkpoint` action.
@@ -45,7 +45,7 @@ impl RootManifestFile {
         table_config: &TableConfiguration,
         dm_changes: &[DomainMetadata],
         set_transactions: &[SetTransaction],
-    ) -> KernelResult<CheckpointAction> {
+    ) -> Result<CheckpointAction> {
         run_workflow_with_engine!(engine, |channel| {
             self.compute_checkpoint_action_with_channel(
                 channel,
@@ -65,7 +65,7 @@ impl RootManifestFile {
         table_config: &TableConfiguration,
         dm_changes: &[DomainMetadata],
         set_transactions: &[SetTransaction],
-    ) -> KernelResult<CheckpointAction> {
+    ) -> Result<CheckpointAction> {
         let (mut domain_metadata, mut transactions) =
             self.scan_non_content_metadata_with_channel(channel).await?;
 
@@ -108,7 +108,7 @@ impl RootManifestFile {
     fn scan_non_content_metadata(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<(DomainMetadataMap, SetTransactionMap)> {
+    ) -> Result<(DomainMetadataMap, SetTransactionMap)> {
         run_workflow_with_engine!(engine, |channel| {
             self.scan_non_content_metadata_with_channel(channel)
         })
@@ -117,7 +117,7 @@ impl RootManifestFile {
     async fn scan_non_content_metadata_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<(DomainMetadataMap, SetTransactionMap)> {
+    ) -> Result<(DomainMetadataMap, SetTransactionMap)> {
         let snapshot = self.read_snapshot.as_ref();
         let crc = snapshot.crc_at_version();
         let domain_metadata_complete_in_crc = matches!(
@@ -143,6 +143,7 @@ impl RootManifestFile {
                     "root manifest file commit cannot yet replace a checkpoint that spills txns \
                      or domain metadata to sidecars"
                 )
+                .into()
             );
         }
 
@@ -344,13 +345,13 @@ mod tests {
     fn compute_at_latest(engine: &SyncEngine, table_root: &url::Url) -> Result<CheckpointAction> {
         let snapshot = Snapshot::builder_for(table_root.clone()).build(engine)?;
         let manifest = root_manifest(table_root, "metadata/root.parquet", 2048, snapshot.clone());
-        Ok(manifest.compute_checkpoint_action(
+        manifest.compute_checkpoint_action(
             engine,
             snapshot.version() + 1,
             snapshot.table_configuration(),
             &[],
             &[],
-        )?)
+        )
     }
 
     #[rstest]

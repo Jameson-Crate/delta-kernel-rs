@@ -25,7 +25,7 @@ use crate::scan::log_replay::ScanLogReplayProcessor;
 use crate::scan::{COMMIT_READ_SCHEMA, ScanMetadata};
 use crate::schema::SchemaRef;
 use crate::utils::require;
-use crate::{FileMeta, KernelError, KernelResult};
+use crate::{FileMeta, KernelError, KernelResult, Result};
 
 /// Sequential log replay processor for parallel execution.
 ///
@@ -109,7 +109,7 @@ impl SequentialPhase {
         processor: ScanLogReplayProcessor,
         log_segment: &LogSegment,
         checkpoint_read_schema: SchemaRef,
-    ) -> KernelResult<
+    ) -> Result<
         impl KernelResultGenerator<ScanMetadata, KernelResult<AfterSequential>> + 'static + use<>,
     > {
         let commit_phase =
@@ -202,10 +202,10 @@ impl<C, M> SequentialPhase<C, M> {
         }
     }
 
-    async fn next_action(&mut self) -> KernelResult<Option<KernelResult<ActionsBatch>>>
+    async fn next_action(&mut self) -> Result<Option<Result<ActionsBatch>>>
     where
-        C: BoundGenerator<Item = KernelResult<ActionsBatch>, Output = ()> + Unpin,
-        M: BoundGenerator<Item = KernelResult<ActionsBatch>, Output = KernelResult<Vec<FileMeta>>>
+        C: BoundGenerator<Item = Result<ActionsBatch>, Output = ()> + Unpin,
+        M: BoundGenerator<Item = Result<ActionsBatch>, Output = KernelResult<Vec<FileMeta>>>
             + Unpin,
     {
         if let Some(commit_phase) = self.commit_phase.as_mut() {
@@ -235,8 +235,8 @@ impl<C, M> SequentialPhase<C, M> {
         self,
         channel: &'a Channel,
     ) -> SequentialPhase<
-        impl BoundGenerator<Item = KernelResult<ActionsBatch>, Output = ()> + Unpin + 'a,
-        impl BoundGenerator<Item = KernelResult<ActionsBatch>, Output = KernelResult<Vec<FileMeta>>>
+        impl BoundGenerator<Item = Result<ActionsBatch>, Output = ()> + Unpin + 'a,
+        impl BoundGenerator<Item = Result<ActionsBatch>, Output = KernelResult<Vec<FileMeta>>>
         + Unpin
         + 'a,
     >
@@ -259,14 +259,10 @@ impl<C, M> SequentialPhase<C, M> {
 
 impl<C, M> SequentialPhase<C, M>
 where
-    C: BoundGenerator<Item = KernelResult<ActionsBatch>, Output = ()> + Unpin,
-    M: BoundGenerator<Item = KernelResult<ActionsBatch>, Output = KernelResult<Vec<FileMeta>>>
-        + Unpin,
+    C: BoundGenerator<Item = Result<ActionsBatch>, Output = ()> + Unpin,
+    M: BoundGenerator<Item = Result<ActionsBatch>, Output = KernelResult<Vec<FileMeta>>> + Unpin,
 {
-    async fn advance(
-        &mut self,
-        channel: &Channel,
-    ) -> KernelResult<Option<KernelResult<ScanMetadata>>> {
+    async fn advance(&mut self, channel: &Channel) -> Result<Option<Result<ScanMetadata>>> {
         let Some(batch) = self.next_action().await? else {
             return Ok(None);
         };

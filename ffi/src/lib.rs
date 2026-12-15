@@ -24,7 +24,7 @@ use delta_kernel::history_manager::{
 use delta_kernel::object_store::ObjectStore;
 use delta_kernel::schema::Schema;
 use delta_kernel::snapshot::{CheckpointWriteResult, LogSegmentStats, Snapshot, SnapshotRef};
-use delta_kernel::{Engine, EngineData, FileStats, KernelError, KernelResult, Version};
+use delta_kernel::{Engine, EngineData, FileStats, KernelResult, Version};
 use delta_kernel_ffi_macros::handle_descriptor;
 use tracing::trace;
 use url::Url;
@@ -767,10 +767,10 @@ pub trait ExternEngine: Send + Sync {
 }
 
 /// Drives a Kernel workflow through the engine exposed by `extern_engine`.
-pub(crate) fn drive_kernel<O: Send + 'static, E: From<KernelError>>(
+pub(crate) fn drive_kernel<O: Send + 'static>(
     extern_engine: &dyn ExternEngine,
-    workflow: Workflow<'_, O, E>,
-) -> KernelResult<O, E> {
+    workflow: Workflow<'_, O>,
+) -> delta_kernel::Result<O> {
     drive_with_engine(extern_engine.engine().as_ref(), workflow)
 }
 
@@ -780,7 +780,7 @@ pub(crate) fn drive_kernel_with_committer<O: Send + 'static>(
     extern_engine: &dyn ExternEngine,
     workflow: Workflow<'_, O>,
     committer: &dyn Committer,
-) -> KernelResult<O> {
+) -> delta_kernel::Result<O> {
     drive_with_committer(extern_engine.engine().as_ref(), workflow, committer)
 }
 
@@ -1614,7 +1614,7 @@ fn get_earliest_commit_impl(
     log_root: KernelResult<Url>,
     earliest_ratified_commit_version: OptionalValue<Version>,
     commit_type: FfiHistoryCommitType,
-) -> KernelResult<Version> {
+) -> delta_kernel::Result<Version> {
     let log_root = log_root?;
     let workflow = get_earliest_commit_workflow(
         &log_root,

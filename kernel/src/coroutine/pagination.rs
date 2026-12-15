@@ -13,7 +13,7 @@ use super::generator::{
     BoundGenerator, BoxedBoundGenerator, ChannelBinding, Generator, GeneratorExt, unfold_mut,
 };
 use crate::utils::PhantomType;
-use crate::{KernelError, KernelResult};
+use crate::{EngineResult, KernelError, KernelResult, Result};
 
 /// Describes a connector operation that may return multiple pages.
 pub trait PagedOperation: Send + Sized + 'static {
@@ -65,9 +65,9 @@ impl<Op> Cursor<Op> {
 /// One phase of a paginated connector operation.
 pub enum PageRequest<Op: PagedOperation> {
     /// Initialize the operation and return a cursor without fetching the first page.
-    Prepare(Op, Reply<Cursor<Op>>),
+    Prepare(Op, Reply<EngineResult<Cursor<Op>>>),
     /// Consume a cursor and return the next page.
-    Next(Cursor<Op>, Reply<Page<Op>>),
+    Next(Cursor<Op>, Reply<EngineResult<Page<Op>>>),
 }
 
 /// Unbound generator of page payloads from a prepared cursor.
@@ -121,7 +121,7 @@ impl<'a, P: Send + 'static, Op: PagedOperation> BoundPages<'a, P, Op> {
         Self { channel, state }
     }
 
-    async fn next(&mut self) -> KernelResult<Option<Op::Page>>
+    async fn next(&mut self) -> Result<Option<Op::Page>>
     where
         PageRequest<Op>: Into<P>,
     {
@@ -129,7 +129,7 @@ impl<'a, P: Send + 'static, Op: PagedOperation> BoundPages<'a, P, Op> {
             PageGenerator::Next(cursor) => cursor,
             PageGenerator::Done => return Ok(None),
         };
-        let page = self.channel.exchange(cursor, PageRequest::Next).await?;
+        let page = self.channel.exchange(cursor, PageRequest::Next).await??;
         if let Some(cursor) = page.next {
             self.state = PageGenerator::Next(cursor);
         }

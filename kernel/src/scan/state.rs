@@ -22,7 +22,7 @@ use crate::engine_data::{FilteredRowVisitor, GetData, RowIndexIterator, TypedGet
 use crate::scan::get_transform_for_row;
 use crate::schema::{ColumnName, ColumnNamesAndTypes, DataType, Schema, SchemaRef};
 use crate::utils::require;
-use crate::{Engine, EngineData, ExpressionRef, KernelError, KernelResult};
+use crate::{Engine, EngineData, ExpressionRef, KernelError, KernelResult, Result};
 
 /// Deletion-vector metadata used by an engine to materialize a selection vector.
 ///
@@ -70,7 +70,7 @@ impl DvInfo {
         &self,
         channel: &Channel,
         table_root: &url::Url,
-    ) -> KernelResult<Option<RoaringTreemap>> {
+    ) -> Result<Option<RoaringTreemap>> {
         self.deletion_vector
             .as_ref()
             .map_async(|dv_descriptor| dv_descriptor.read_with_channel(channel, table_root))
@@ -82,7 +82,7 @@ impl DvInfo {
         &self,
         engine: &dyn Engine,
         table_root: &url::Url,
-    ) -> KernelResult<Option<Vec<bool>>> {
+    ) -> Result<Option<Vec<bool>>> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_selection_vector_with_channel(channel, table_root)
         })
@@ -102,7 +102,7 @@ impl DvInfo {
         &self,
         channel: &Channel,
         table_root: &url::Url,
-    ) -> KernelResult<Option<Vec<bool>>> {
+    ) -> Result<Option<Vec<bool>>> {
         let dv_treemap = self.get_treemap_with_channel(channel, table_root).await?;
         Ok(dv_treemap.map(deletion_treemap_to_bools))
     }
@@ -112,7 +112,7 @@ impl DvInfo {
         &self,
         engine: &dyn Engine,
         table_root: &url::Url,
-    ) -> KernelResult<Option<Vec<u64>>> {
+    ) -> Result<Option<Vec<u64>>> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_row_indexes_with_channel(channel, table_root)
         })
@@ -132,7 +132,7 @@ impl DvInfo {
         &self,
         channel: &Channel,
         table_root: &url::Url,
-    ) -> KernelResult<Option<Vec<u64>>> {
+    ) -> Result<Option<Vec<u64>>> {
         self.deletion_vector
             .as_ref()
             .map_async(|dv| dv.row_indexes_with_channel(channel, table_root))
@@ -149,7 +149,7 @@ pub fn transform_to_logical(
     physical_schema: &SchemaRef,
     logical_schema: &Schema,
     transform: Option<ExpressionRef>,
-) -> KernelResult<Box<dyn EngineData>> {
+) -> Result<Box<dyn EngineData>> {
     run_workflow_with_engine!(engine, |channel| transform_to_logical_with_channel(
         channel,
         physical_data,
@@ -182,7 +182,7 @@ pub(crate) async fn transform_to_logical_with_channel(
     physical_schema: &SchemaRef,
     logical_schema: &Schema,
     transform: Option<ExpressionRef>,
-) -> KernelResult<Box<dyn EngineData>> {
+) -> Result<Box<dyn EngineData>> {
     match transform {
         Some(transform) => {
             let evaluator = channel.create_expression_evaluator(

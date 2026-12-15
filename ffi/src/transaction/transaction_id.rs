@@ -61,7 +61,7 @@ fn get_app_id_version_impl(
     snapshot: Arc<Snapshot>,
     app_id_res: KernelResult<String>,
     extern_engine: &dyn ExternEngine,
-) -> KernelResult<Option<i64>> {
+) -> delta_kernel::Result<Option<i64>> {
     let workflow = snapshot.reader().get_app_id_version_workflow(app_id_res?);
     drive_kernel(extern_engine, workflow)
 }

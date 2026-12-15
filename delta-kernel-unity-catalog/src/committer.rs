@@ -14,7 +14,9 @@ use delta_kernel::coroutine::kernel::{
 use delta_kernel::coroutine::{drive_workflow, workflow};
 #[cfg(feature = "declarative-plans")]
 use delta_kernel::plans::{RelationRef, ScopedPlanExecutor};
-use delta_kernel::{Engine, FileMeta, KernelError as DeltaError, KernelResult};
+use delta_kernel::{
+    Engine, EngineError, EngineResult, FileMeta, KernelError, KernelResult, Result,
+};
 use tracing::{debug, info};
 use unity_catalog_delta_client_api::{
     Commit, DeltaTableRequirement, DeltaTableUpdate, TableIdentifier, UpdateTableClient,
@@ -145,8 +147,8 @@ impl<C: UpdateTableClient> UCCommitter<C> {
     async fn commit_version_0(
         &self,
         commit_metadata: &CommitMetadata,
-        write: impl AsyncFnOnce(&url::Url) -> KernelResult<FileMeta>,
-    ) -> KernelResult<CommitResponse> {
+        write: impl AsyncFnOnce(&url::Url) -> Result<FileMeta>,
+    ) -> Result<CommitResponse> {
         debug_assert!(
             commit_metadata.version() == 0,
             "commit_version_0 called with version {}",
@@ -164,7 +166,7 @@ impl<C: UpdateTableClient> UCCommitter<C> {
                 );
                 Ok(CommitResponse::Committed { file_meta })
             }
-            Err(DeltaError::FileAlreadyExists(_)) => {
+            Err(error) if error.is_file_already_exists() => {
                 info!("version 0 commit conflict: commit file already exists");
                 Ok(CommitResponse::Conflict { version: 0 })
             }
@@ -178,8 +180,8 @@ impl<C: UpdateTableClient> UCCommitter<C> {
         &self,
         channel: &uc::Channel,
         commit_metadata: CommitMetadata,
-        write: impl AsyncFnOnce(&url::Url) -> KernelResult<FileMeta>,
-    ) -> KernelResult<CommitResponse>
+        write: impl AsyncFnOnce(&url::Url) -> Result<FileMeta>,
+    ) -> Result<CommitResponse>
     where
         C: 'static,
     {
@@ -213,7 +215,7 @@ impl<C: UpdateTableClient> UCCommitter<C> {
             }],
             updates,
         )
-        .map_err(|e| DeltaError::generic(format!("invalid UC update_table request: {e}")))?;
+        .map_err(|e| KernelError::generic(format!("invalid UC update_table request: {e}")))?;
         let target = self.table.clone();
         channel.update_table(target, update_req).await?;
         Ok(CommitResponse::Committed {
@@ -225,10 +227,8 @@ impl<C: UpdateTableClient> UCCommitter<C> {
         &self,
         target: TableIdentifier,
         update_req: UpdateTableRequest,
-    ) -> KernelResult<()> {
-        let handle = tokio::runtime::Handle::try_current().map_err(|_| {
-            DeltaError::generic("UCCommitter may only be used within a tokio runtime")
-        })?;
+    ) -> EngineResult<()> {
+        let handle = tokio::runtime::Handle::try_current().map_err(EngineError::external)?;
         // `block_in_place` panics if the current runtime isn't multi-threaded. We can't check for
         // that up front: `runtime_flavor()` can't tell a real single-threaded runtime (where this
         // panics) apart from the FFI case (single-threaded on top of multi-threaded, where it's
@@ -248,16 +248,12 @@ impl<C: UpdateTableClient> UCCommitter<C> {
                 .map(|s| s.to_string())
                 .or_else(|| panic.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "unknown panic".to_string());
-            DeltaError::generic(format!(
+            EngineError::from_legacy(KernelError::generic(format!(
                 "UCCommitter commit panicked (requires a multi-threaded tokio runtime): {msg}"
-            ))
+            )))
         })?;
-        match result {
-            Ok(()) => Ok(()),
-            // TODO(#2970): classify version conflicts as CommitResponse::Conflict so the
-            // transaction layer can rebase/retry, instead of collapsing every error to Generic.
-            Err(e) => Err(DeltaError::Generic(format!("UC update_table error: {e}"))),
-        }
+        // TODO(#2970): classify version conflicts as CommitResponse::Conflict.
+        result.map_err(EngineError::external)
     }
 
     /// Returns a lazy workflow that commits `commit` like [`Committer::commit`].
@@ -277,7 +273,7 @@ impl<C: UpdateTableClient> UCCommitter<C> {
         &self,
         channel: &uc::Channel,
         commit: KernelCommit,
-    ) -> KernelResult<CommitResponse>
+    ) -> Result<CommitResponse>
     where
         C: 'static,
     {
@@ -322,7 +318,7 @@ impl<C: UpdateTableClient> UCCommitter<C> {
         channel: &uc::Channel,
         actions: Vec<RelationRef>,
         commit_metadata: CommitMetadata,
-    ) -> KernelResult<CommitResponse>
+    ) -> Result<CommitResponse>
     where
         C: 'static,
     {
@@ -350,7 +346,7 @@ impl<C: UpdateTableClient> UCCommitter<C> {
         &self,
         channel: &Channel,
         publish_metadata: PublishMetadata,
-    ) -> KernelResult<()> {
+    ) -> Result<()> {
         if publish_metadata.commits_to_publish().is_empty() {
             return Ok(());
         }
@@ -360,7 +356,7 @@ impl<C: UpdateTableClient> UCCommitter<C> {
             let dest = catalog_commit.published_location();
             match channel.copy_atomic(src, dest).await {
                 Ok(_) => (),
-                Err(DeltaError::FileAlreadyExists(_)) => (),
+                Err(error) if error.is_file_already_exists() => (),
                 Err(e) => return Err(e),
             }
         }
@@ -376,7 +372,7 @@ impl<C: UpdateTableClient + 'static> Committer for UCCommitter<C> {
     /// commit path; the caller finalizes the table in UC via the create-table API. For version >=
     /// 1, connectors should publish staged commits to the delta log immediately after writing;
     /// UC expects to be informed of the last known published version during commit.
-    fn commit(&self, engine: &dyn Engine, commit: KernelCommit) -> KernelResult<CommitResponse> {
+    fn commit(&self, engine: &dyn Engine, commit: KernelCommit) -> Result<CommitResponse> {
         let workflow = self.commit_workflow(commit);
         Ok(drive_workflow!(workflow, |request| match request {
             uc::Request::WriteJson(operation, reply) => {
@@ -390,15 +386,21 @@ impl<C: UpdateTableClient + 'static> Committer for UCCommitter<C> {
                 }));
             }
             uc::Request::Head(location, reply) => {
-                reply.send(run_workflow_with_engine!(engine, |channel| channel.head(&location)));
+                reply.send(
+                    engine
+                        .storage_handler()
+                        .head(&location)
+                        .map_err(EngineError::from_legacy),
+                );
             }
             uc::Request::UpdateTable(target, request, reply) => {
                 reply.send(self.execute_update_table_blocking(target, request));
             }
             uc::Request::WriteDeclarative(..) => {
-                return Err(DeltaError::internal_error(
+                return Err(KernelError::internal_error(
                     "imperative commit requested a declarative JSON write",
-                ));
+                )
+                .into());
             }
         }))
     }
@@ -409,7 +411,7 @@ impl<C: UpdateTableClient + 'static> Committer for UCCommitter<C> {
         executor: &dyn ScopedPlanExecutor,
         actions: Box<dyn Iterator<Item = RelationRef> + '_>,
         commit_metadata: CommitMetadata,
-    ) -> KernelResult<CommitResponse> {
+    ) -> Result<CommitResponse> {
         let workflow = self.commit_declarative_workflow(Vec::from_iter(actions), commit_metadata);
         Ok(drive_workflow!(workflow, |request| match request {
             uc::Request::WriteDeclarative(workflow, reply) => {
@@ -419,14 +421,16 @@ impl<C: UpdateTableClient + 'static> Committer for UCCommitter<C> {
                 reply.send(self.execute_update_table_blocking(target, request));
             }
             uc::Request::WriteJson(..) => {
-                return Err(DeltaError::internal_error(
+                return Err(KernelError::internal_error(
                     "declarative commit requested an imperative JSON write",
-                ));
+                )
+                .into());
             }
             uc::Request::Head(..) => {
-                return Err(DeltaError::internal_error(
+                return Err(KernelError::internal_error(
                     "declarative commit requested storage metadata",
-                ));
+                )
+                .into());
             }
         }))
     }
@@ -435,7 +439,7 @@ impl<C: UpdateTableClient + 'static> Committer for UCCommitter<C> {
         true
     }
 
-    fn publish(&self, engine: &dyn Engine, publish_metadata: PublishMetadata) -> KernelResult<()> {
+    fn publish(&self, engine: &dyn Engine, publish_metadata: PublishMetadata) -> Result<()> {
         run_workflow_with_engine!(engine, |channel| {
             self.publish_with_channel(channel, publish_metadata)
         })
@@ -446,7 +450,7 @@ impl<C: UpdateTableClient + 'static> Committer for UCCommitter<C> {
 fn u64_to_wire_i64(value: u64, field: &str) -> KernelResult<i64> {
     value
         .try_into()
-        .map_err(|_| DeltaError::generic(format!("{field} does not fit into i64 for UC commit")))
+        .map_err(|_| KernelError::generic(format!("{field} does not fit into i64 for UC commit")))
 }
 
 fn staged_commit_file_name(path: &url::Url) -> KernelResult<String> {
@@ -454,7 +458,7 @@ fn staged_commit_file_name(path: &url::Url) -> KernelResult<String> {
         .and_then(|mut segments| segments.next_back())
         .filter(|segment| !segment.is_empty())
         .map(str::to_string)
-        .ok_or_else(|| DeltaError::generic("staged commit path has no file name"))
+        .ok_or_else(|| KernelError::generic("staged commit path has no file name"))
 }
 
 #[cfg(test)]
@@ -543,7 +547,7 @@ mod tests {
         engine: &dyn Engine,
         style: CommitStyle,
         commit_metadata: CommitMetadata,
-    ) -> delta_kernel::KernelResult<CommitResponse> {
+    ) -> delta_kernel::Result<CommitResponse> {
         commit_with_values(committer, engine, style, commit_metadata, &["value"])
     }
 
@@ -553,7 +557,7 @@ mod tests {
         style: CommitStyle,
         commit_metadata: CommitMetadata,
         values: &[&str],
-    ) -> delta_kernel::KernelResult<CommitResponse> {
+    ) -> delta_kernel::Result<CommitResponse> {
         match style {
             CommitStyle::Imperative => {
                 let actions = values.iter().map(|value| {
@@ -716,6 +720,27 @@ mod tests {
         assert!(
             matches!(result, CommitResponse::Conflict { version: 0 }),
             "expected Conflict for version 0 when file exists, got: {result:?}"
+        );
+    }
+
+    #[test]
+    fn version_zero_input_error_does_not_report_a_commit_conflict() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = url::Url::from_directory_path(tmp.path()).unwrap();
+        let metadata = catalog_managed_commit_metadata(root, 0);
+        let error = KernelError::FileAlreadyExists("input".into());
+        let commit = KernelCommit::new(metadata, Box::new(std::iter::once(Err(error.into()))));
+        let engine = DefaultEngine::builder(Arc::new(LocalFileSystem::new())).build();
+
+        let result = test_committer().commit(&engine, commit);
+
+        assert!(matches!(result,
+            Err(delta_kernel::Error::Kernel(KernelError::FileAlreadyExists(path))) if path == "input"
+        ));
+        assert!(
+            !tmp.path()
+                .join("_delta_log/00000000000000000000.json")
+                .exists()
         );
     }
 

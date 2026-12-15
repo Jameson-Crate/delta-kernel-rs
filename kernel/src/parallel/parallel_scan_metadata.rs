@@ -19,10 +19,10 @@ use crate::parallel::sequential_phase::AfterSequential;
 use crate::scan::ScanMetadata;
 use crate::scan::log_replay::{ScanLogReplayProcessor, SerializableScanState};
 use crate::schema::SchemaRef;
-use crate::{Engine, EngineData, FileMeta, KernelError, KernelResult};
+use crate::{Engine, EngineData, FileMeta, KernelError, KernelResult, Result};
 
 type RawSequentialScanCoroutine =
-    StaticCoroutine<KernelResult<ScanMetadata>, KernelResult<AfterSequential>>;
+    StaticCoroutine<Result<ScanMetadata>, KernelResult<AfterSequential>>;
 type SequentialScanEngineIterator =
     EngineResultCoroutineIterator<'static, ScanMetadata, KernelResult<AfterSequential>>;
 
@@ -44,10 +44,8 @@ pub enum AfterSequentialScanMetadata {
 /// Its terminal output either completes replay or returns the state and checkpoint files needed for
 /// parallel processing.
 /// cbindgen:ignore
-pub type SequentialScanMetadata = StaticInstrumentedCoroutine<
-    KernelResult<ScanMetadata>,
-    KernelResult<AfterSequentialScanMetadata>,
->;
+pub type SequentialScanMetadata =
+    StaticInstrumentedCoroutine<Result<ScanMetadata>, KernelResult<AfterSequentialScanMetadata>>;
 
 /// Creates the span shared by sequential connector and Engine drivers.
 pub(crate) fn sequential_scan_span() -> Span {
@@ -169,7 +167,7 @@ impl SequentialScanCompletion {
 }
 
 impl Iterator for SequentialScanMetadataIterator {
-    type Item = KernelResult<ScanMetadata>;
+    type Item = Result<ScanMetadata>;
 
     fn next(&mut self) -> Option<Self::Item> {
         let _guard = self.span.enter();
@@ -260,7 +258,7 @@ impl ParallelState {
     /// Processes pre-read action batches using this shared replay state.
     pub fn scan_metadata_from_iter(
         self: Arc<Self>,
-        iter: impl IntoIterator<Item = KernelResult<Box<dyn EngineData>>, IntoIter: Send + 'static>,
+        iter: impl IntoIterator<Item = Result<Box<dyn EngineData>>, IntoIter: Send + 'static>,
     ) -> ParallelScanMetadata {
         let span = parallel_scan_span();
         span.in_scope(|| {
@@ -274,7 +272,7 @@ impl ParallelState {
         self: Arc<Self>,
         channel: &Channel,
         leaf_files: Vec<FileMeta>,
-    ) -> KernelResult<ParallelScanMetadata> {
+    ) -> Result<ParallelScanMetadata> {
         let span = parallel_scan_span();
         let read_schema = self.file_read_schema();
         let generator = ParallelPhase::try_new_with_channel(channel, self, leaf_files, read_schema)
@@ -306,7 +304,7 @@ impl ParallelState {
     pub(crate) fn from_serializable_state(
         engine: &dyn Engine,
         state: SerializableScanState,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_engine!(engine, |channel| {
             Self::from_serializable_state_with_channel(channel, state)
         })
@@ -315,7 +313,7 @@ impl ParallelState {
     pub(crate) async fn from_serializable_state_with_channel(
         channel: &Channel,
         state: SerializableScanState,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let inner =
             ScanLogReplayProcessor::from_serializable_state_with_channel(channel, state).await?;
         Ok(Self {
@@ -353,7 +351,7 @@ impl ParallelState {
     /// - `engine`: Engine for creating evaluators and filters
     /// - `bytes`: The serialized bytes from a previous `into_bytes()` call
     #[allow(unused)]
-    pub fn from_bytes(engine: &dyn Engine, bytes: &[u8]) -> KernelResult<Self> {
+    pub fn from_bytes(engine: &dyn Engine, bytes: &[u8]) -> Result<Self> {
         run_workflow_with_engine!(engine, |channel| {
             Self::from_bytes_with_channel(channel, bytes)
         })
@@ -365,7 +363,7 @@ impl ParallelState {
         workflow!(|channel| Self::from_bytes_with_channel(channel, bytes))
     }
 
-    async fn from_bytes_with_channel(channel: &Channel, bytes: &[u8]) -> KernelResult<Self> {
+    async fn from_bytes_with_channel(channel: &Channel, bytes: &[u8]) -> Result<Self> {
         let state: SerializableScanState =
             serde_json::from_slice(bytes).map_err(KernelError::MalformedJson)?;
         Self::from_serializable_state_with_channel(channel, state).await
@@ -376,7 +374,7 @@ type ParallelScanEngineIterator = EngineResultCoroutineIterator<'static, ScanMet
 
 /// Connector-driven processing of one partition of checkpoint files or pre-read batches.
 /// cbindgen:ignore
-pub type ParallelScanMetadata = StaticInstrumentedCoroutine<KernelResult<ScanMetadata>>;
+pub type ParallelScanMetadata = StaticInstrumentedCoroutine<Result<ScanMetadata>>;
 
 fn parallel_scan_span() -> Span {
     // TODO: Associate the same scan ID from sequential phase to correlate phases
@@ -402,7 +400,7 @@ impl ParallelScanMetadataIterator {
         engine: Arc<dyn Engine>,
         state: Arc<ParallelState>,
         leaf_files: Vec<FileMeta>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let connector = EngineConnector::new(engine.as_ref());
         let stream = connector.drive(state.scan_metadata_workflow(leaf_files))?;
         let (coroutine, span) = stream.into_parts();
@@ -414,7 +412,7 @@ impl ParallelScanMetadataIterator {
 }
 
 impl Iterator for ParallelScanMetadataIterator {
-    type Item = KernelResult<ScanMetadata>;
+    type Item = Result<ScanMetadata>;
 
     fn next(&mut self) -> Option<Self::Item> {
         let _guard = self.span.enter();

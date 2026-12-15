@@ -74,7 +74,9 @@ use crate::snapshot::{Snapshot, SnapshotRef};
 use crate::table_features::Operation;
 use crate::transforms::{SchemaTransform, transform_output_type};
 use crate::utils::require;
-use crate::{Engine, KernelError, KernelResult, KernelResultIterator, Version};
+use crate::{
+    Engine, KernelError, KernelResult, KernelResultIterator, Result, ResultIterator, Version,
+};
 
 /// A range of Delta commits, holding resolved `[start_version, end_version]` bounds plus the
 /// materialized commit-file pointers in `commit_files`.
@@ -186,7 +188,7 @@ impl CommitRange {
         engine: Arc<dyn Engine>,
         start_snapshot: Option<SnapshotRef>,
         actions: &[DeltaAction],
-    ) -> KernelResult<impl KernelResultIterator<CommitAction> + use<>> {
+    ) -> Result<impl ResultIterator<CommitAction> + use<>> {
         let commits = self.commits_generator(start_snapshot.as_deref(), actions)?;
         Ok(EngineConnector::new(engine.as_ref()).iterate_result_coroutine(commits))
     }
@@ -197,7 +199,7 @@ impl CommitRange {
         &self,
         start_snapshot: Option<&Snapshot>,
         actions: &[DeltaAction],
-    ) -> KernelResult<StaticCoroutine<KernelResult<CommitAction>>> {
+    ) -> KernelResult<StaticCoroutine<Result<CommitAction>>> {
         require!(
             self.supports_commit_actions,
             KernelError::CommitRange(
@@ -331,7 +333,7 @@ impl CommitActionState {
         &mut self,
         channel: &Channel,
         log_path: ParsedLogPath,
-    ) -> KernelResult<CommitAction> {
+    ) -> Result<CommitAction> {
         let version = log_path.version;
         let commit_action = CommitAction::try_new_with_channel(
             channel,
@@ -342,7 +344,10 @@ impl CommitActionState {
             self.latest_metadata.clone(),
         )
         .await
-        .map_err(|e| with_version_context(version, e))?;
+        .map_err(|e| match e {
+            crate::Error::Kernel(e) => with_version_context(version, e).into(),
+            other => other,
+        })?;
 
         match self.commit_ordering {
             CommitOrdering::AscendingOrder => {
@@ -483,7 +488,7 @@ mod tests {
         let collected = range
             .commits(engine, Some(anchor_snapshot), &actions)
             .unwrap()
-            .collect::<KernelResult<Vec<_>>>()
+            .collect::<crate::Result<Vec<_>>>()
             .unwrap();
 
         assert_eq!(collected.len(), 2, "yield one CommitAction per commit");
@@ -510,7 +515,9 @@ mod tests {
         }
         let result = commits.next().unwrap();
         if cancelled {
-            assert!(matches!(result, Err(KernelError::Cancelled)));
+            assert!(
+                matches!(result, Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled))
+            );
         } else {
             assert_eq!(result.unwrap().version(), 0);
         }
@@ -815,7 +822,7 @@ mod tests {
         engine: Arc<dyn Engine>,
         start_snapshot: Option<SnapshotRef>,
         actions: &[DeltaAction],
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         for commit_res in range.commits(engine.clone(), start_snapshot, actions)? {
             let commit = commit_res?;
             for batch_res in commit.get_actions(engine.as_ref())? {
@@ -862,7 +869,10 @@ mod tests {
         let actions = [DeltaAction::Add, DeltaAction::Remove];
         let err = drain_commits(&range, engine, Some(anchor_snapshot), &actions)
             .expect_err("v=1 reader version must be rejected");
-        assert!(is_expected_err(&err), "unexpected error variant: {err:?}");
+        assert!(
+            matches!(&err, crate::Error::Kernel(e) if is_expected_err(e)),
+            "unexpected error variant: {err:?}"
+        );
     }
 
     #[rstest::rstest]
@@ -954,7 +964,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             err,
-            KernelError::CommitRange(message) if message.contains(expected_anchor_name)
+            crate::Error::Kernel(KernelError::CommitRange(message)) if message.contains(expected_anchor_name)
         ));
     }
 
@@ -975,7 +985,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             err,
-            KernelError::CommitRange(message) if message.contains("table root")
+            crate::Error::Kernel(KernelError::CommitRange(message)) if message.contains("table root")
         ));
     }
 
@@ -988,7 +998,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             err,
-            KernelError::CommitRange(message) if message.contains("DeltaAction")
+            crate::Error::Kernel(KernelError::CommitRange(message)) if message.contains("DeltaAction")
         ));
     }
 
@@ -1039,7 +1049,7 @@ mod tests {
     fn collect_adds_and_removes(
         commit: &CommitAction,
         engine: &dyn Engine,
-    ) -> KernelResult<(Vec<Add>, Vec<Remove>)> {
+    ) -> crate::Result<(Vec<Add>, Vec<Remove>)> {
         let mut add_visitor = AddVisitor::default();
         let mut remove_visitor = RemoveVisitor::default();
         for batch_res in commit.get_actions(engine)? {
@@ -1123,7 +1133,7 @@ mod tests {
         if expects_unsupported {
             let err = result.expect_err("commit-driven validation must reject");
             assert!(
-                matches!(err, KernelError::Unsupported(_)),
+                matches!(err, crate::Error::Kernel(KernelError::Unsupported(_))),
                 "expected KernelError::Unsupported, got: {err:?}",
             );
         } else {
@@ -1152,7 +1162,7 @@ mod tests {
         let v0_result = iter.next().expect("v=0 commit yield slot");
         match v0_result {
             Ok(_) => panic!("v=0 must reject during iter.next()"),
-            Err(KernelError::Unsupported(msg)) => {
+            Err(crate::Error::Kernel(KernelError::Unsupported(msg))) => {
                 assert!(msg.contains("futureFeature"), "got: {msg}")
             }
             Err(other) => panic!("expected KernelError::Unsupported, got: {other:?}"),
@@ -1338,7 +1348,10 @@ mod tests {
         let commits = range.commits(engine, None, &[DeltaAction::Protocol]);
         match expected_commits_err {
             Some(msg) => {
-                assert!(matches!(commits, Err(KernelError::CommitRange(_))));
+                assert!(matches!(
+                    commits,
+                    Err(crate::Error::Kernel(KernelError::CommitRange(_)))
+                ));
                 assert_result_error_with_message(commits, msg);
             }
             None => {

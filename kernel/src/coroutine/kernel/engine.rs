@@ -17,13 +17,14 @@ use super::request::{
 use super::request::{PlanOperation, PlanRequest};
 use super::{Coroutine, CoroutineStep, KernelResultGenerator, Request, Workflow};
 use crate::committer::Committer;
-use crate::coroutine::{Cursor, Page, PageRequest, PagedOperation, Reply, drive_workflow};
+use crate::coroutine::{Cursor, Page, PageRequest, PagedOperation, Reply, WorkflowStep};
 #[cfg(feature = "declarative-plans")]
 use crate::plans::PlanExecutor;
 use crate::{
-    Engine, EngineData, EvaluationHandler, ExpressionEvaluator, FileDataReadResultIterator,
-    FileMeta, FileSize, JsonHandler, KernelError, KernelResult, KernelResultIterator,
-    ParquetHandler, PredicateEvaluator, StorageHandler,
+    Engine, EngineData, EngineError, EngineErrorCondition, EngineResult, EvaluationHandler,
+    ExpressionEvaluator, FileDataReadResultIterator, FileMeta, FileSize, JsonHandler, KernelError,
+    KernelResult, KernelResultIterator, ParquetHandler, PredicateEvaluator, Result, ResultIterator,
+    StorageHandler,
 };
 
 /// Maps a paged request onto synchronous Engine state stored in an opaque cursor.
@@ -35,7 +36,7 @@ trait EnginePagination<Op: PagedOperation> {
     fn next(&self, state: Self::State) -> KernelResult<Page<Op>>;
 }
 
-fn respond_paged<C, Op>(connector: &C, request: PageRequest<Op>) -> KernelResult<()>
+fn respond_paged<C, Op>(connector: &C, request: PageRequest<Op>) -> Result<()>
 where
     C: EnginePagination<Op>,
     Op: PagedOperation,
@@ -44,10 +45,7 @@ where
         PageRequest::Prepare(operation, reply) => {
             complete(reply, connector.prepare(operation).map(Cursor::new))
         }
-        PageRequest::Next(cursor, reply) => complete(
-            reply,
-            cursor.into_inner().and_then(|state| connector.next(state)),
-        ),
+        PageRequest::Next(cursor, reply) => complete(reply, connector.next(cursor.into_inner()?)),
     }
 }
 
@@ -82,10 +80,7 @@ impl EngineConnector {
     }
 
     /// Drive an existing workflow through this connector.
-    pub(crate) fn drive<O, E: From<KernelError>>(
-        &self,
-        workflow: Workflow<'_, O, E>,
-    ) -> KernelResult<O, E> {
+    pub(crate) fn drive<O>(&self, workflow: Workflow<'_, O>) -> Result<O> {
         drive_connector(self, workflow)
     }
 
@@ -95,7 +90,7 @@ impl EngineConnector {
         workflow: Workflow<'_, O>,
         engine: &dyn Engine,
         committer: &dyn Committer,
-    ) -> KernelResult<O> {
+    ) -> Result<O> {
         drive_connector(
             &CommitterConnector {
                 connector: self,
@@ -110,7 +105,7 @@ impl EngineConnector {
     pub(crate) fn iterate_prepared_result_coroutine<'a, G, Item, O>(
         self,
         workflow: Workflow<'_, G>,
-    ) -> KernelResult<EngineResultCoroutineIterator<'a, Item, O>>
+    ) -> Result<EngineResultCoroutineIterator<'a, Item, O>>
     where
         G: KernelResultGenerator<Item, O> + 'a,
         Item: Send + 'static,
@@ -126,7 +121,7 @@ impl EngineConnector {
         self,
         workflow: Workflow<'_, R>,
         into_parts: impl FnOnce(R) -> (G, Companion),
-    ) -> KernelResult<(EngineResultCoroutineIterator<'a, Item>, Companion)>
+    ) -> Result<(EngineResultCoroutineIterator<'a, Item>, Companion)>
     where
         G: KernelResultGenerator<Item> + 'a,
         Item: Send + 'static,
@@ -148,10 +143,10 @@ impl EngineConnector {
     }
 
     /// Like [`iterate_coroutine`](Self::iterate_coroutine), but for coroutines that yield
-    /// [`KernelResult`] items.
+    /// [`Result`] items.
     pub(crate) fn iterate_result_coroutine<'a, Item: Send + 'static, O: Send + 'static>(
         self,
-        coroutine: impl Into<Coroutine<'a, KernelResult<Item>, O>>,
+        coroutine: impl Into<Coroutine<'a, Result<Item>, O>>,
     ) -> EngineResultCoroutineIterator<'a, Item, O> {
         EngineResultCoroutineIterator(self.iterate_coroutine(coroutine))
     }
@@ -167,30 +162,36 @@ impl EngineConnector {
             .ok_or_else(|| KernelError::unsupported("this engine does not provide a PlanExecutor"))
     }
 
-    fn write_json_file(&self, operation: WriteJsonFile) -> KernelResult<FileSize> {
+    fn write_json_file(&self, operation: WriteJsonFile) -> Result<FileSize> {
         let iterator = self.clone().iterate_result_coroutine(operation.input);
-        self.json
-            .write_json_file(&operation.url, Box::new(iterator), operation.overwrite)
+        self.json.write_json_file(
+            &operation.url,
+            Box::new(iterator.map(|item| item.map_err(crate::Error::into_input_error))),
+            operation.overwrite,
+        )
     }
 
-    fn write_parquet_file(&self, operation: WriteParquetFile) -> KernelResult<FileSize> {
+    fn write_parquet_file(&self, operation: WriteParquetFile) -> Result<FileSize> {
         let WriteParquetFile { url, input } = operation;
         let iterator = self.clone().iterate_result_coroutine(input);
-        self.parquet.write_parquet_file(url, Box::new(iterator))
+        self.parquet.write_parquet_file(
+            url,
+            Box::new(iterator.map(|item| item.map_err(crate::Error::into_input_error))),
+        )
     }
 
-    fn write_parquet_files(
-        &self,
-        operation: WriteParquetFiles,
-    ) -> KernelResult<WriteParquetFilesResult> {
+    fn write_parquet_files(&self, operation: WriteParquetFiles) -> Result<WriteParquetFilesResult> {
         let WriteParquetFiles { write, input } = operation;
         let iterator = self.clone().iterate_result_coroutine(input);
-        self.parquet.write_parquet_files(write, Box::new(iterator))
+        self.parquet.write_parquet_files(
+            write,
+            Box::new(iterator.map(|item| item.map_err(crate::Error::into_input_error))),
+        )
     }
 }
 
 impl ConnectorRespond for EngineConnector {
-    fn respond(&self, request: Request) -> KernelResult<()> {
+    fn respond(&self, request: Request) -> Result<()> {
         match request {
             Request::ListForward(request) => respond_paged(&self.storage_connector(), request)?,
             Request::ReadSmallFile(..) => self.storage_connector().respond(request)?,
@@ -220,7 +221,8 @@ impl ConnectorRespond for EngineConnector {
             Request::ExecutePlan(..) => {
                 return Err(KernelError::internal_error(
                     "Engine connector does not execute declarative plans",
-                ));
+                )
+                .into());
             }
             Request::CreateEngineData(operation, reply) => complete(
                 reply,
@@ -245,34 +247,34 @@ impl ConnectorRespond for EngineConnector {
             )?,
             Request::EvaluateExpression(operation, reply) => complete(
                 reply,
-                expression_evaluator(&operation.evaluator)
-                    .and_then(|evaluator| evaluator.evaluate(operation.input.as_ref())),
+                expression_evaluator(&operation.evaluator)?.evaluate(operation.input.as_ref()),
             )?,
             Request::EvaluatePredicate(operation, reply) => complete(
                 reply,
-                predicate_evaluator(&operation.evaluator)
-                    .and_then(|evaluator| evaluator.evaluate(operation.input.as_ref())),
+                predicate_evaluator(&operation.evaluator)?.evaluate(operation.input.as_ref()),
             )?,
             Request::WriteJson(operation, reply) => {
-                complete(reply, self.write_json_file(*operation))?
+                complete_mixed(reply, self.write_json_file(*operation))?
             }
             Request::WriteParquet(operation, reply) => {
                 // The write request's input must drop before size verification takes the state.
-                complete(reply, self.write_parquet_file(*operation))?
+                complete_mixed(reply, self.write_parquet_file(*operation))?
             }
             Request::WriteParquetFiles(operation, reply) => {
                 // The write request's input must drop before size verification takes the state.
-                complete(reply, self.write_parquet_files(*operation))?
+                complete_mixed(reply, self.write_parquet_files(*operation))?
             }
             Request::Commit(..) => {
                 return Err(KernelError::internal_error(
                     "commit request requires a committer-aware driver",
-                ));
+                )
+                .into());
             }
             Request::RequireCatalogCommitter(..) | Request::Publish(..) => {
                 return Err(KernelError::internal_error(
                     "catalog committer request requires a committer-aware driver",
-                ));
+                )
+                .into());
             }
         }
         Ok(())
@@ -284,7 +286,7 @@ impl ConnectorRespond for EngineConnector {
 pub(crate) fn drive_with_storage<O>(
     storage: &dyn StorageHandler,
     workflow: Workflow<'_, O>,
-) -> KernelResult<O> {
+) -> Result<O> {
     drive_connector(&StorageConnector::new(storage), workflow)
 }
 
@@ -294,7 +296,7 @@ pub(crate) fn drive_with_storage<O>(
 pub(crate) fn drive_with_plan_executor<O>(
     executor: &dyn PlanExecutor,
     workflow: Workflow<'_, O>,
-) -> KernelResult<O> {
+) -> Result<O> {
     drive_connector(&PlanExecutorConnector(executor), workflow)
 }
 
@@ -303,7 +305,7 @@ pub(crate) fn drive_with_plan_executor<O>(
 pub(crate) fn iterate_prepared_result_coroutine_with_storage<'a, G, Item>(
     storage: &'a dyn StorageHandler,
     workflow: Workflow<'_, G>,
-) -> KernelResult<impl KernelResultIterator<Item> + 'a>
+) -> Result<impl ResultIterator<Item> + 'a>
 where
     G: KernelResultGenerator<Item> + 'a,
     Item: Send + 'static,
@@ -317,10 +319,7 @@ where
 
 /// Drive `workflow` through `engine`.
 #[internal_api]
-pub(crate) fn drive_with_engine<O, E: From<KernelError>>(
-    engine: &dyn Engine,
-    workflow: Workflow<'_, O, E>,
-) -> KernelResult<O, E> {
+pub(crate) fn drive_with_engine<O>(engine: &dyn Engine, workflow: Workflow<'_, O>) -> Result<O> {
     EngineConnector::new(engine).drive(workflow)
 }
 
@@ -330,7 +329,7 @@ pub(crate) fn drive_with_committer<O>(
     engine: &dyn Engine,
     workflow: Workflow<'_, O>,
     committer: &dyn Committer,
-) -> KernelResult<O> {
+) -> Result<O> {
     EngineConnector::new(engine).drive_with_committer(workflow, engine, committer)
 }
 
@@ -339,8 +338,8 @@ pub(crate) fn drive_with_committer<O>(
 #[cfg_attr(not(feature = "internal-api"), expect(dead_code))]
 pub(crate) fn iterate_result_coroutine_with_engine<'a, Item: Send + 'static, O: Send + 'static>(
     engine: &dyn Engine,
-    coroutine: impl Into<Coroutine<'a, KernelResult<Item>, O>>,
-) -> impl Iterator<Item = KernelResult<Item>> + Send + 'a {
+    coroutine: impl Into<Coroutine<'a, Result<Item>, O>>,
+) -> impl Iterator<Item = Result<Item>> + Send + 'a {
     EngineConnector::new(engine).iterate_result_coroutine(coroutine)
 }
 
@@ -350,7 +349,7 @@ pub(crate) fn iterate_result_coroutine_with_engine<'a, Item: Send + 'static, O: 
 pub(crate) fn iterate_prepared_result_coroutine_with_engine<'a, G, Item>(
     engine: &dyn Engine,
     workflow: Workflow<'_, G>,
-) -> KernelResult<impl Iterator<Item = KernelResult<Item>> + Send + 'a + use<'a, G, Item>>
+) -> Result<impl Iterator<Item = Result<Item>> + Send + 'a + use<'a, G, Item>>
 where
     G: KernelResultGenerator<Item> + 'a,
     Item: Send + 'static,
@@ -409,12 +408,12 @@ pub(crate) struct EngineResultCoroutineIterator<
     Item: Send + 'static,
     O: Send + 'static = (),
     C = EngineConnector,
->(EngineCoroutineIterator<'a, KernelResult<Item>, O, C>);
+>(EngineCoroutineIterator<'a, Result<Item>, O, C>);
 
 impl<C: ConnectorRespond, Item: Send + 'static, O: Send + 'static> Iterator
     for EngineCoroutineIterator<'_, Item, O, C>
 {
-    type Item = KernelResult<Item>;
+    type Item = Result<Item>;
 
     fn next(&mut self) -> Option<Self::Item> {
         next_coroutine(&self.connector, &mut self.state)
@@ -424,7 +423,7 @@ impl<C: ConnectorRespond, Item: Send + 'static, O: Send + 'static> Iterator
 impl<C: ConnectorRespond, Item: Send + 'static, O: Send + 'static> Iterator
     for EngineResultCoroutineIterator<'_, Item, O, C>
 {
-    type Item = KernelResult<Item>;
+    type Item = Result<Item>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.0.next().map(|result| result?)
@@ -463,7 +462,7 @@ struct PlanExecutorConnector<'a>(&'a dyn PlanExecutor);
 
 #[cfg(feature = "declarative-plans")]
 impl ConnectorRespond for PlanExecutorConnector<'_> {
-    fn respond(&self, request: Request) -> KernelResult<()> {
+    fn respond(&self, request: Request) -> Result<()> {
         match request {
             Request::ExecutePlan(PlanRequest::Available(reply)) => complete(reply, Ok(true)),
             Request::ExecutePlan(PlanRequest::Query(request)) => respond_paged(self, request),
@@ -490,7 +489,8 @@ impl ConnectorRespond for PlanExecutorConnector<'_> {
             | Request::RequireCatalogCommitter(..)
             | Request::Publish(..) => Err(KernelError::internal_error(
                 "plan-executor workflow requested a non-plan operation",
-            )),
+            )
+            .into()),
         }
     }
 }
@@ -502,7 +502,7 @@ struct StorageConnector<'a> {
 }
 
 impl ConnectorRespond for StorageConnector<'_> {
-    fn respond(&self, request: Request) -> KernelResult<()> {
+    fn respond(&self, request: Request) -> Result<()> {
         match request {
             Request::ListForward(request) => respond_paged(self, request),
             Request::ReadSmallFile(file, reply) => {
@@ -519,36 +519,38 @@ impl ConnectorRespond for StorageConnector<'_> {
                 let result = storage.copy_atomic(&operation.source, &operation.destination);
                 complete(reply, result)
             }
-            Request::ReadJson(_) => Err(KernelError::internal_error(
-                "JSON reads require an Engine connector",
-            )),
-            Request::ReadParquetFooter(..) | Request::ReadParquet(_) => Err(
-                KernelError::internal_error("Parquet reads require an Engine connector"),
-            ),
+            Request::ReadJson(_) => {
+                Err(KernelError::internal_error("JSON reads require an Engine connector").into())
+            }
+            Request::ReadParquetFooter(..) | Request::ReadParquet(_) => {
+                Err(KernelError::internal_error("Parquet reads require an Engine connector").into())
+            }
             Request::ExecutePlan(..) => Err(KernelError::internal_error(
                 "declarative plans require a connector with a plan executor",
-            )),
+            )
+            .into()),
             Request::CreateEngineData(..)
             | Request::CreateExpressionEvaluator(..)
             | Request::CreatePredicateEvaluator(..)
             | Request::EvaluateExpression(..)
-            | Request::EvaluatePredicate(..) => Err(KernelError::internal_error(
-                "evaluation requires an Engine connector",
-            )),
+            | Request::EvaluatePredicate(..) => {
+                Err(KernelError::internal_error("evaluation requires an Engine connector").into())
+            }
             Request::WriteJson(..) | Request::WriteParquet(..) | Request::WriteParquetFiles(..) => {
-                Err(KernelError::internal_error(
-                    "file writes require an Engine connector",
-                ))
+                Err(KernelError::internal_error("file writes require an Engine connector").into())
             }
             Request::Commit(..) => Err(KernelError::internal_error(
                 "commit request requires an Engine connector with a committer",
-            )),
+            )
+            .into()),
             Request::RequireCatalogCommitter(..) => Err(KernelError::internal_error(
                 "catalog committer validation requires an Engine connector with a committer",
-            )),
+            )
+            .into()),
             Request::Publish(..) => Err(KernelError::internal_error(
                 "publish request requires an Engine connector with a catalog committer",
-            )),
+            )
+            .into()),
         }
     }
 }
@@ -560,10 +562,10 @@ struct CommitterConnector<'a> {
 }
 
 impl ConnectorRespond for CommitterConnector<'_> {
-    fn respond(&self, request: Request) -> KernelResult<()> {
+    fn respond(&self, request: Request) -> Result<()> {
         match request {
             Request::Commit(commit, reply) => {
-                complete(reply, self.committer.commit(self.engine, *commit))
+                complete_mixed(reply, self.committer.commit(self.engine, *commit))
             }
             Request::RequireCatalogCommitter(reply) => {
                 let result = if self.committer.is_catalog_committer() {
@@ -574,10 +576,10 @@ impl ConnectorRespond for CommitterConnector<'_> {
                          not a catalog committer.",
                     ))
                 };
-                complete(reply, result)
+                complete_mixed(reply, result.map_err(Into::into))
             }
             Request::Publish(metadata, reply) => {
-                complete(reply, self.committer.publish(self.engine, metadata))
+                complete_mixed(reply, self.committer.publish(self.engine, metadata))
             }
             request => self.connector.respond(request),
         }
@@ -586,18 +588,29 @@ impl ConnectorRespond for CommitterConnector<'_> {
 
 /// Serves one coroutine request, replying through the request's reply handle.
 trait ConnectorRespond {
-    fn respond(&self, request: Request) -> KernelResult<()>;
+    fn respond(&self, request: Request) -> Result<()>;
 }
 
-fn drive_connector<O, E: From<KernelError>>(
+fn drive_connector<O>(
     connector: &impl ConnectorRespond,
-    workflow: Workflow<'_, O, E>,
-) -> KernelResult<O, E> {
-    let mut cancellation = CancellationLatch::default();
-    let output = drive_workflow!(workflow, |request| {
-        cancellation.record(connector.respond(request))?
-    });
-    Ok(cancellation.finish(output)?)
+    mut workflow: Workflow<'_, O>,
+) -> Result<O> {
+    // Let the workflow finish cleanup and report metrics even if it catches cancellation.
+    // The driver retains the original error, including its source and backtrace.
+    let mut cancellation = None;
+    loop {
+        match workflow.try_advance() {
+            Ok(WorkflowStep::Request(request)) => match connector.respond(request) {
+                Err(error) if error.is_cancelled() => {
+                    cancellation.get_or_insert(error);
+                }
+                result => result?,
+            },
+            Ok(WorkflowStep::Done(output)) => return cancellation.map_or(Ok(output), Err),
+            Err(error) if error.is_cancelled() => return Err(cancellation.unwrap_or(error)),
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 impl EnginePagination<ForwardListing> for StorageConnector<'_> {
@@ -665,29 +678,6 @@ impl EnginePagination<ReadParquetFiles> for EngineConnector {
     }
 }
 
-#[derive(Default)]
-struct CancellationLatch(bool);
-
-impl CancellationLatch {
-    fn record(&mut self, result: KernelResult<()>) -> KernelResult<()> {
-        match result {
-            Err(KernelError::Cancelled) => {
-                self.0 = true;
-                Ok(())
-            }
-            result => result,
-        }
-    }
-
-    fn finish<O>(self, output: O) -> KernelResult<O> {
-        if self.0 {
-            Err(KernelError::Cancelled)
-        } else {
-            Ok(output)
-        }
-    }
-}
-
 fn expression_evaluator(
     handle: &ExpressionEvaluatorHandle,
 ) -> KernelResult<&Arc<dyn ExpressionEvaluator>> {
@@ -704,20 +694,43 @@ fn predicate_evaluator(
         .ok_or_else(|| KernelError::internal_error("invalid Engine predicate evaluator handle"))
 }
 
-fn complete<In: Send + 'static>(reply: Reply<In>, result: KernelResult<In>) -> KernelResult<()> {
-    let cancelled = matches!(result, Err(KernelError::Cancelled));
-    reply.send(result);
-    if cancelled {
-        Err(KernelError::Cancelled)
-    } else {
-        Ok(())
+fn complete<In: Send + 'static>(
+    reply: Reply<EngineResult<In>>,
+    result: KernelResult<In>,
+) -> Result<()> {
+    match result.map_err(EngineError::from_legacy) {
+        Err(error) if *error.condition() == EngineErrorCondition::Cancelled => {
+            reply.send(Err(EngineError::new(EngineErrorCondition::Cancelled, None)));
+            Err(error.into())
+        }
+        result => {
+            reply.send(result);
+            Ok(())
+        }
+    }
+}
+
+fn complete_mixed<In: Send + 'static>(reply: Reply<Result<In>>, result: Result<In>) -> Result<()> {
+    match result {
+        Err(error) if error.is_cancelled() => {
+            let signal = match &error {
+                crate::Error::Kernel(_) => KernelError::Cancelled.into(),
+                _ => EngineError::new(EngineErrorCondition::Cancelled, None).into(),
+            };
+            reply.send(Err(signal));
+            Err(error)
+        }
+        result => {
+            reply.send(result);
+            Ok(())
+        }
     }
 }
 
 /// Data reads return one batch per page, which keeps pulls lazy.
 fn next_engine_data<Op>(reads: FileDataReadResultIterator) -> KernelResult<Page<Op>>
 where
-    Op: PagedOperation<Page = Vec<KernelResult<Box<dyn EngineData>>>>,
+    Op: PagedOperation<Page = Vec<EngineResult<Box<dyn EngineData>>>>,
 {
     next_page(reads, 1)
 }
@@ -732,15 +745,17 @@ fn next_page<Op, T>(
     size: usize,
 ) -> KernelResult<Page<Op>>
 where
-    Op: PagedOperation<Page = Vec<KernelResult<T>>>,
+    Op: PagedOperation<Page = Vec<EngineResult<T>>>,
     T: Send + 'static,
 {
     let mut data = Vec::new();
     for item in items.by_ref().take(size) {
-        if matches!(item, Err(KernelError::Cancelled)) {
-            return Err(KernelError::Cancelled);
+        match item {
+            Err(err) if matches!(err.without_backtrace(), KernelError::Cancelled) => {
+                return Err(err);
+            }
+            item => data.push(item.map_err(EngineError::from_legacy)),
         }
-        data.push(item);
     }
     let next = (data.len() == size).then(|| Cursor::new(items));
     Ok(Page { data, next })
@@ -749,7 +764,7 @@ where
 fn next_coroutine<C: ConnectorRespond, Item: Send + 'static, O: Send + 'static>(
     connector: &C,
     state: &mut CoroutineState<'_, Item, O>,
-) -> Option<KernelResult<Item>> {
+) -> Option<Result<Item>> {
     let CoroutineState::Active(coroutine) = state else {
         return None;
     };
@@ -776,11 +791,14 @@ fn next_coroutine<C: ConnectorRespond, Item: Send + 'static, O: Send + 'static>(
 
 #[cfg(test)]
 mod tests {
+    use std::backtrace::Backtrace;
+
     use bytes::Bytes;
     use rstest::rstest;
     use url::Url;
 
     use super::*;
+    use crate::coroutine::PageGenerator;
     use crate::coroutine::kernel::{ChannelExt as _, workflow};
     use crate::engine::sync::SyncEngine;
     use crate::engine::{CancellableEngine, DelegatingEngine};
@@ -839,20 +857,45 @@ mod tests {
         );
         let workflow = workflow!(async move |channel| {
             let _ = channel
-                .read_small_file(Url::parse("memory:///data")?, None)
+                .read_small_file(Url::parse("memory:///data").unwrap(), None)
                 .await;
             Ok(())
         });
 
         let result = drive_with_engine(&engine, workflow);
 
-        assert!(matches!(result, Err(KernelError::Cancelled)));
+        assert!(
+            matches!(result, Err(crate::Error::Engine(err)) if *err.condition() == EngineErrorCondition::Cancelled)
+        );
+    }
+
+    #[test]
+    fn lazy_listing_cancellation_preserves_backtrace_and_ends_iteration() {
+        let backtrace = Box::new(Backtrace::force_capture());
+        let original = std::ptr::from_ref(backtrace.as_ref());
+        let error = KernelError::Backtraced {
+            source: Box::new(KernelError::Cancelled),
+            backtrace,
+        };
+        let listing: Box<dyn KernelResultIterator<FileMeta>> =
+            Box::new(std::iter::once(Err(error)));
+        let pages = PageGenerator::Next(Cursor::<ForwardListing>::new(listing));
+        let mut iter = EngineCoroutineIterator {
+            connector: EngineConnector::new(&SyncEngine::new()),
+            state: CoroutineState::Active(Coroutine::from_generator(pages)),
+        };
+        let crate::Error::Engine(error) = iter.next().unwrap().unwrap_err() else {
+            panic!("expected engine cancellation");
+        };
+        assert_eq!(*error.condition(), EngineErrorCondition::Cancelled);
+        assert_eq!(error.backtrace().map(std::ptr::from_ref), Some(original));
+        assert!(iter.next().is_none());
     }
 
     struct Numbers;
 
     impl PagedOperation for Numbers {
-        type Page = Vec<KernelResult<usize>>;
+        type Page = Vec<EngineResult<usize>>;
     }
 
     #[rstest]
@@ -873,7 +916,7 @@ mod tests {
         loop {
             let page: Page<Numbers> = next_page(items, size).unwrap();
             lens.push(page.data.len());
-            seen.extend(page.data.into_iter().map(Result::unwrap));
+            seen.extend(page.data.into_iter().map(EngineResult::unwrap));
             let Some(cursor) = page.next else {
                 break;
             };

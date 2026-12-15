@@ -1,7 +1,6 @@
 //! Reads the actions an adaptiveMetadata (AMT) `checkpoint` action spills into sidecar files.
 
 use super::action_projector::ActionProjector;
-use crate::KernelResult;
 use crate::actions::Sidecar;
 use crate::coroutine::generator::{self, Generator as _, GeneratorExt as _, map_async};
 #[cfg(test)]
@@ -11,7 +10,8 @@ use crate::log_replay::ActionsBatch;
 use crate::path::LogRoot;
 use crate::schema::SchemaRef;
 #[cfg(test)]
-use crate::{Engine, KernelResultIterator};
+use crate::{Engine, ResultIterator};
+use crate::{KernelResult, Result};
 
 /// Reads the `action` rows of `sidecars` as checkpoint batches (`is_log_batch = false`) matching
 /// `read_schema`.
@@ -26,7 +26,7 @@ pub(super) async fn read_sidecar_actions_generator(
     action: &str,
     source_schema: SchemaRef,
     read_schema: SchemaRef,
-) -> KernelResult<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
+) -> Result<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
     if sidecars.is_empty() {
         return Ok(generator::empty().into_boxed());
     }
@@ -57,7 +57,7 @@ pub(super) fn read_sidecar_actions(
     action: &str,
     source_schema: SchemaRef,
     read_schema: SchemaRef,
-) -> KernelResult<Box<dyn KernelResultIterator<ActionsBatch>>> {
+) -> Result<Box<dyn ResultIterator<ActionsBatch>>> {
     let actions = iterate_prepared_result_coroutine_with_engine!(engine, |channel| {
         read_sidecar_actions_generator(
             channel,
@@ -79,7 +79,6 @@ mod tests {
     use url::Url;
 
     use super::*;
-    use crate::KernelError;
     use crate::actions::{
         DOMAIN_METADATA_NAME, DomainMetadata, LOG_DOMAIN_METADATA_SCHEMA, LOG_TXN_SCHEMA,
         SET_TRANSACTION_NAME, SetTransaction,
@@ -212,7 +211,9 @@ mod tests {
             LOG_TXN_SCHEMA.clone(),
             LOG_TXN_SCHEMA.clone(),
         );
-        assert!(matches!(result, Err(KernelError::Cancelled)));
+        assert!(
+            matches!(result, Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled))
+        );
     }
 
     #[test]
@@ -227,7 +228,7 @@ mod tests {
             LOG_TXN_SCHEMA.clone(),
             LOG_TXN_SCHEMA.clone(),
         )
-        .and_then(|batches| batches.collect::<KernelResult<Vec<_>>>());
+        .and_then(|batches| batches.collect::<crate::Result<Vec<_>>>());
         assert_result_error_with_message(result, "_delta_log/_sidecars/missing.parquet");
     }
 }

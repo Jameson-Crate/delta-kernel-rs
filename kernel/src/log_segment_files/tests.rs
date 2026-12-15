@@ -1869,7 +1869,9 @@ fn precancelled_token_stops_listing_before_any_storage_call() {
     let storage = engine.storage_handler();
 
     let result = list_delta_log_from_storage(storage.as_ref(), &log_root, 0, Version::MAX);
-    assert!(matches!(result, Err(KernelError::Cancelled)));
+    assert!(
+        matches!(result, Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled))
+    );
     assert_eq!(pulled.get(), 0);
 }
 
@@ -1896,7 +1898,9 @@ fn mid_listing_cancellation_yields_terminal_error_not_silent_truncation() {
     for _ in 2..page {
         assert!(matches!(iter.next(), Some(Ok(_))));
     }
-    assert!(matches!(iter.next(), Some(Err(KernelError::Cancelled))));
+    assert!(
+        matches!(iter.next(), Some(Err(crate::Error::Engine(ref e))) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled))
+    );
     assert_eq!(pulled.get(), page as u64);
 }
 

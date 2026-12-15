@@ -26,7 +26,7 @@ use crate::plans::ir::nodes::FileType;
 use crate::plans::{PlanBuilder, PlanExecutor};
 use crate::schema::{SchemaRef, StructType};
 use crate::snapshot::Snapshot;
-use crate::{FileMeta, KernelResult};
+use crate::{FileMeta, Result};
 
 /// Topology of a checkpoint: where the `add` / `remove` actions live.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,10 +53,7 @@ impl CheckpointShape {
     ///
     /// Returns an error if checkpoint metadata is invalid or required checkpoint data cannot be
     /// read.
-    pub(crate) fn try_new(
-        exec: &dyn PlanExecutor,
-        snapshot: &Snapshot,
-    ) -> KernelResult<CheckpointShape> {
+    pub(crate) fn try_new(exec: &dyn PlanExecutor, snapshot: &Snapshot) -> Result<CheckpointShape> {
         let workflow = workflow!(|channel| Self::try_new_with_channel(channel, snapshot));
         drive_with_plan_executor(exec, workflow)
     }
@@ -71,7 +68,7 @@ impl CheckpointShape {
     pub(crate) async fn try_new_with_channel(
         channel: &Channel,
         snapshot: &Snapshot,
-    ) -> KernelResult<CheckpointShape> {
+    ) -> Result<CheckpointShape> {
         Self::try_new_impl_with_channel(channel, snapshot, false).await
     }
 
@@ -82,7 +79,7 @@ impl CheckpointShape {
     pub(crate) fn try_new_with_leaf_schema(
         exec: &dyn PlanExecutor,
         snapshot: &Snapshot,
-    ) -> KernelResult<CheckpointShape> {
+    ) -> Result<CheckpointShape> {
         let workflow =
             workflow!(|channel| Self::try_new_with_leaf_schema_with_channel(channel, snapshot));
         drive_with_plan_executor(exec, workflow)
@@ -98,7 +95,7 @@ impl CheckpointShape {
     pub(crate) async fn try_new_with_leaf_schema_with_channel(
         channel: &Channel,
         snapshot: &Snapshot,
-    ) -> KernelResult<CheckpointShape> {
+    ) -> Result<CheckpointShape> {
         Self::try_new_impl_with_channel(channel, snapshot, true).await
     }
 
@@ -106,7 +103,7 @@ impl CheckpointShape {
         channel: &Channel,
         snapshot: &Snapshot,
         needs_leaf_schema: bool,
-    ) -> KernelResult<CheckpointShape> {
+    ) -> Result<CheckpointShape> {
         let segment = snapshot.log_segment();
 
         let (root_checkpoint, file_type) = match segment.listed.checkpoint_parts.first() {
@@ -204,7 +201,7 @@ impl CheckpointShape {
         root_checkpoint: &FileMeta,
         file_type: FileType,
         needs_leaf_schema: bool,
-    ) -> KernelResult<Option<CheckpointShape>> {
+    ) -> Result<Option<CheckpointShape>> {
         let workflow = workflow!(|channel| Self::from_v2_checkpoint_hint_with_channel(
             channel,
             segment,
@@ -232,7 +229,7 @@ impl CheckpointShape {
         root_checkpoint: &FileMeta,
         file_type: FileType,
         needs_leaf_schema: bool,
-    ) -> KernelResult<Option<CheckpointShape>> {
+    ) -> Result<Option<CheckpointShape>> {
         match segment.checkpoint_hint_sidecars().map(Vec::as_slice) {
             Some([sidecar, ..]) => {
                 let sidecar_meta = sidecar.to_filemeta(&segment.log_root)?;
@@ -272,7 +269,7 @@ impl CheckpointShape {
         sidecar: FileMeta,
         needs_leaf_schema: bool,
         hint_sidecar_schema: Option<StructType>,
-    ) -> KernelResult<CheckpointShape> {
+    ) -> Result<CheckpointShape> {
         let workflow = workflow!(|channel| Self::try_new_manifest_with_channel(
             channel,
             sidecar,
@@ -298,7 +295,7 @@ impl CheckpointShape {
         sidecar: FileMeta,
         needs_leaf_schema: bool,
         hint_sidecar_schema: Option<StructType>,
-    ) -> KernelResult<CheckpointShape> {
+    ) -> Result<CheckpointShape> {
         let leaf_checkpoint_schema = match (needs_leaf_schema, hint_sidecar_schema) {
             (false, _) => None,
             (true, Some(schema)) => Some(Arc::new(schema)),
@@ -356,7 +353,7 @@ impl CheckpointShape {
 async fn read_parquet_footer_schema_with_channel(
     channel: &Channel,
     file: FileMeta,
-) -> KernelResult<SchemaRef> {
+) -> Result<SchemaRef> {
     Ok(channel.read_plan_parquet_footer(file).await?.schema)
 }
 
@@ -373,7 +370,7 @@ async fn collect_single_sidecar_with_channel(
     file: &FileMeta,
     file_format: FileType,
     log_root: &Url,
-) -> KernelResult<Option<FileMeta>> {
+) -> Result<Option<FileMeta>> {
     let read_schema = LogSegment::sidecar_read_schema();
     // No file-constant columns: the sidecar column is read directly from each file.
     let plan = match file_format {

@@ -12,7 +12,7 @@ use tracing::{Instrument as _, Span, error};
 use super::witness::invoke_witness;
 use super::{Channel, Workflow};
 use crate::utils::PhantomType;
-use crate::{KernelError, KernelResult};
+use crate::{Error, KernelResult};
 
 /// Hidden expansion state for [`workflow!`](super::workflow) and
 /// [`static_workflow!`](super::static_workflow).
@@ -22,7 +22,7 @@ use crate::{KernelError, KernelResult};
 /// error type of the workflow that it constructs.
 #[doc(hidden)]
 #[internal_api]
-pub(crate) struct BodyFn<F, P, O, E = KernelError> {
+pub(crate) struct BodyFn<F, P, O, E = Error> {
     body: F,
     span: Span,
     _type_signature: PhantomType<(P, O, E)>,

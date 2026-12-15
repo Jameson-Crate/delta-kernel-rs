@@ -30,7 +30,7 @@ use crate::metrics::MetricEvent;
 use crate::unit_test_utils::{
     CapturingReporter, assert_result_error_with_message, install_thread_local_metrics_reporter,
 };
-use crate::{KernelError, KernelResult};
+use crate::{EngineError, EngineErrorCondition, EngineResult, Error, KernelError, Result};
 
 #[derive(Clone, Copy)]
 enum ReplyOutcome {
@@ -136,7 +136,7 @@ async fn async_generator_resumes_after_cross_task_reply() {
             .read_small_file(location, None)
             .await?
             .ok_or_else(|| KernelError::generic("empty read"))?;
-        channel.yield_item(bytes.len()).await
+        channel.yield_item(bytes.len()).await.map_err(Into::into)
     });
     let CoroutineStep::Request(Request::ReadSmallFile(_file, reply)) =
         generator.advance().await.unwrap()
@@ -173,7 +173,7 @@ fn workflow_try_advance_before_reply_would_block() {
     assert!(ran.load(Ordering::Relaxed));
     assert!(matches!(
         workflow.try_advance(),
-        Err(KernelError::WouldBlock)
+        Err(Error::Kernel(KernelError::WouldBlock))
     ));
     reply.send(Ok(Some(Bytes::new())));
     assert!(matches!(
@@ -207,12 +207,17 @@ fn reporting_span_tracks_single_reply_outcome(#[case] outcome: ReplyOutcome) {
                 let _ = workflow.try_advance().unwrap();
             }
             ReplyOutcome::Err => {
-                reply.send(Err(KernelError::generic("connector failed the read")));
-                let _ = workflow.try_advance();
+                reply.send(Err(EngineError::external(std::io::Error::other(
+                    "connector failed the read",
+                ))));
+                assert!(matches!(workflow.try_advance(), Err(Error::Engine(_))));
             }
             ReplyOutcome::Drop => {
                 drop(reply);
-                drop(workflow);
+                assert!(matches!(
+                    workflow.try_advance(),
+                    Err(Error::Kernel(KernelError::RequestRejected))
+                ));
             }
         }
     }
@@ -335,7 +340,7 @@ fn flatten_yields_collection_elements_then_exhausts() {
 fn flatten_async_preserves_output_and_runs_completion_callback() {
     let completed = Arc::new(AtomicBool::new(false));
     let callback_completed = Arc::clone(&completed);
-    let outer = generator_fn!(async move |channel| -> KernelResult<i32> {
+    let outer = generator_fn!(async move |channel| -> Result<i32> {
         channel.yield_item(vec![1, 2].into_generator()).await?;
         channel.yield_item(vec![3].into_generator()).await?;
         Ok(42)
@@ -368,7 +373,7 @@ fn flatten_ok_preserves_outer_errors_between_inner_generators() {
     let second = vec![3].into_generator();
     let outer = [
         Ok(first),
-        Err(KernelError::generic("outer failed")),
+        Err(KernelError::generic("outer failed").into()),
         Ok(second),
     ]
     .into_generator();
@@ -392,9 +397,9 @@ fn flatten_ok_preserves_outer_errors_between_inner_generators() {
 
 #[test]
 fn parent_intercepts_child_items_while_child_io_reaches_connector() {
-    async fn parent(channel: &Channel) -> KernelResult<Vec<Bytes>> {
-        let first = Url::parse("memory:///first")?;
-        let second = Url::parse("memory:///second")?;
+    async fn parent(channel: &Channel) -> Result<Vec<Bytes>> {
+        let first = memory_url("first");
+        let second = memory_url("second");
         let mut child = generator!(channel, async move |channel| {
             for location in [first, second] {
                 let item = channel
@@ -440,10 +445,10 @@ fn parent_intercepts_child_items_while_child_io_reaches_connector() {
 fn generator_fn_erasure_preserves_requests_and_items() {
     let items = generator_fn!(async move |channel| {
         let bytes = channel
-            .read_small_file(Url::parse("memory:///boxed")?, None)
+            .read_small_file(memory_url("boxed"), None)
             .await?
             .ok_or_else(|| KernelError::generic("empty read"))?;
-        channel.yield_item(bytes.len()).await
+        channel.yield_item(bytes.len()).await.map_err(Into::into)
     });
     let mut generator = Coroutine::from_generator(items);
 
@@ -467,7 +472,7 @@ fn memory_url(name: &str) -> Url {
     Url::parse(&format!("memory:///{name}")).unwrap()
 }
 
-fn read_target(request: Request) -> (String, Reply<Option<Bytes>>) {
+fn read_target(request: Request) -> (String, Reply<EngineResult<Option<Bytes>>>) {
     let Request::ReadSmallFile((url, _), reply) = request else {
         panic!("unexpected request");
     };
@@ -482,7 +487,7 @@ fn two_outstanding_requests_source() -> Box<dyn Generator<Request, Item = usize,
         first?;
         second?;
         channel.yield_item(0).await?;
-        channel.yield_item(1).await
+        channel.yield_item(1).await.map_err(Into::into)
     })
 }
 
@@ -497,7 +502,7 @@ fn drive_holding_replies<O>(workflow: &mut Workflow<'_, Request, O>) -> (Vec<Vec
                 rounds.last_mut().unwrap().push(url);
                 held.push(reply);
             }
-            Err(KernelError::WouldBlock) => {
+            Err(Error::Kernel(KernelError::WouldBlock)) => {
                 for reply in held.drain(..) {
                     reply.send(Ok(Some(Bytes::new())));
                 }
@@ -530,7 +535,7 @@ fn drive_coroutine_replying(
 fn accepting_forwarded_request_wakes_driver() {
     let source = generator_fn!(async move |channel| {
         channel.read_small_file(memory_url("wake"), None).await?;
-        channel.yield_item(7).await
+        channel.yield_item(7).await.map_err(Into::into)
     });
     let mut workflow = workflow!(async move |channel| {
         let mut view = source.attach_to(channel);
@@ -600,7 +605,7 @@ fn detach_with_forward_awaiting_acceptance_hands_off_cleanly() {
                 }
             }
         }
-        attached.detach().await
+        attached.detach().await.map_err(Into::into)
     });
 
     let WorkflowStep::Request(request) = workflow.try_advance().unwrap() else {
@@ -622,7 +627,8 @@ fn detach_with_forward_awaiting_acceptance_hands_off_cleanly() {
 #[test]
 fn detach_after_completion_returns_completed_remainder() {
     let mut workflow = workflow!(async move |channel| {
-        let source = generator_fn!(async move |channel| channel.yield_item(1).await);
+        let source =
+            generator_fn!(async move |channel| channel.yield_item(1).await.map_err(Into::into));
         let mut attached = source.attach_to(channel);
         let mut sampled = Vec::new();
         while let Some(item) = attached.next().await? {
@@ -738,7 +744,7 @@ fn channel_taking_generator_supports_static_and_borrowed_state() {
         CoroutineStep::Done(())
     ));
 
-    async fn parent(channel: &Channel) -> KernelResult<Vec<String>> {
+    async fn parent(channel: &Channel) -> Result<Vec<String>> {
         let prefix = "scoped".to_string();
         let mut child = operation(channel, prefix.as_str());
         let mut items = Vec::new();
@@ -774,7 +780,7 @@ fn static_coroutine_try_advance_before_request_reply_would_block() {
     assert!(ran.load(Ordering::Relaxed));
     assert!(matches!(
         generator.try_advance(),
-        Err(KernelError::WouldBlock)
+        Err(Error::Kernel(KernelError::WouldBlock))
     ));
     reply.send(Ok(Some(Bytes::new())));
     assert!(matches!(
@@ -809,8 +815,9 @@ fn engine_result_iterator_drives_generator_requests() {
             .ok_or_else(|| KernelError::generic("empty read"))?;
         channel.yield_item(Ok(bytes.len())).await?;
         channel
-            .yield_item(Err(KernelError::generic("item failed")))
+            .yield_item(Err(KernelError::generic("item failed").into()))
             .await
+            .map_err(Into::into)
     });
     let mut iter = EngineConnector::new(&SyncEngine::new())
         .iterate_result_coroutine(Coroutine::from_generator(items));
@@ -818,6 +825,61 @@ fn engine_result_iterator_drives_generator_requests() {
     assert_eq!(iter.next().unwrap().unwrap(), 4);
     assert!(iter.next().unwrap().is_err());
     assert!(iter.next().is_none());
+}
+
+#[derive(PartialEq)]
+enum FailureStage {
+    Prepare,
+    Next,
+    Item,
+}
+
+#[rstest]
+#[case::prepare(FailureStage::Prepare)]
+#[case::next(FailureStage::Next)]
+#[case::item(FailureStage::Item)]
+fn paged_read_preserves_engine_failure(#[case] stage: FailureStage) {
+    let mut workflow = workflow!(async move |channel| {
+        let mut listing = channel.list_directory(memory_url("")).await?;
+        listing.next().await?.transpose()
+    });
+    let WorkflowStep::Request(Request::ListForward(PageRequest::Prepare(_, reply))) =
+        workflow.try_advance().unwrap()
+    else {
+        panic!("expected a listing request");
+    };
+    let condition = EngineErrorCondition::FileNotFound {
+        path: "missing".into(),
+    };
+    let source = std::io::Error::from_raw_os_error(123);
+    let error = EngineError::new(condition.clone(), Some(Box::new(source)));
+    if stage == FailureStage::Prepare {
+        reply.send(Err(error));
+    } else {
+        reply.send(Ok(Cursor::new(())));
+        let WorkflowStep::Request(Request::ListForward(PageRequest::Next(_, reply))) =
+            workflow.try_advance().unwrap()
+        else {
+            panic!("expected a page request");
+        };
+        if stage == FailureStage::Next {
+            reply.send(Err(error));
+        } else {
+            reply.send(Ok(Page::new(vec![Err(error)], None)));
+        }
+    }
+    let Err(Error::Engine(err)) = workflow.try_advance() else {
+        panic!("expected engine error");
+    };
+    assert_eq!(err.condition(), &condition);
+    let cause = std::error::Error::source(&err).unwrap();
+    assert_eq!(
+        cause
+            .downcast_ref::<std::io::Error>()
+            .unwrap()
+            .raw_os_error(),
+        Some(123)
+    );
 }
 
 struct NumberPages;
@@ -835,7 +897,9 @@ fn pagination_keeps_empty_live_pages() {
     assert!(wrong_type.into_inner::<String>().is_err());
 
     let mut workflow = crate::coroutine::workflow!(PagingRequest, async move |channel| {
-        let cursor = channel.exchange(NumberPages, PageRequest::Prepare).await?;
+        let cursor = channel
+            .exchange(NumberPages, PageRequest::Prepare)
+            .await??;
         let mut pages = PageGenerator::Next(cursor).bind(channel);
         let first = pages.next().await?;
         let second = pages.next().await?;

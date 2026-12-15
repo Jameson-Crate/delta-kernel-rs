@@ -38,7 +38,7 @@ use crate::path::{LogPathFileType, ParsedLogPath};
 use crate::snapshot::Snapshot;
 use crate::table_configuration::InCommitTimestampEnablement;
 use crate::utils::require;
-use crate::{Engine, KernelError as DeltaError, KernelResult, Version};
+use crate::{Engine, KernelError as DeltaError, KernelResult, Result, Version};
 
 pub(crate) mod search;
 
@@ -289,11 +289,24 @@ fn binary_search_ict_timestamps(
     timestamp: Timestamp,
     bound: Bound,
     engine: &dyn Engine,
-) -> KernelResult<CommitAt, LogHistoryError> {
+) -> Result<CommitAt> {
     run_workflow_with_engine!(engine, async move |channel| {
-        Ok(binary_search_ict_timestamps_with_channel(commits, timestamp, bound, channel).await)
+        binary_search_ict_timestamps_with_channel(commits, timestamp, bound, channel).await
     })
-    .map_err(|error| LogHistoryError::internal("ICT binary search workflow failed", error))?
+}
+
+fn history_context(context: &'static str, error: crate::Error) -> crate::Error {
+    match error {
+        crate::Error::Kernel(error)
+            if !matches!(
+                error.without_backtrace(),
+                DeltaError::Cancelled | DeltaError::LogHistory(_)
+            ) =>
+        {
+            DeltaError::from(LogHistoryError::internal(context, error)).into()
+        }
+        other => other,
+    }
 }
 
 async fn binary_search_ict_timestamps_with_channel(
@@ -301,13 +314,14 @@ async fn binary_search_ict_timestamps_with_channel(
     timestamp: Timestamp,
     bound: Bound,
     channel: &Channel,
-) -> KernelResult<CommitAt, LogHistoryError> {
+) -> Result<CommitAt> {
     if commits.is_empty() {
-        return Err(LogHistoryError::out_of_range(
+        return Err(DeltaError::from(LogHistoryError::out_of_range(
             timestamp,
             bound,
             NearestTimestamp::Unknown,
-        ));
+        ))
+        .into());
     }
 
     let lo_version = commits[0].version;
@@ -321,7 +335,7 @@ async fn binary_search_ict_timestamps_with_channel(
         commit
             .read_in_commit_timestamp_with_channel(channel)
             .await
-            .map_err(|e| LogHistoryError::internal("failed to read in-commit timestamp", e))
+            .map_err(|e| history_context("failed to read in-commit timestamp", e))
     };
 
     let search =
@@ -356,7 +370,7 @@ async fn binary_search_ict_timestamps_with_channel(
                 },
                 None => NearestTimestamp::Unknown,
             };
-            Err(LogHistoryError::out_of_range(timestamp, bound, nearest))
+            Err(DeltaError::from(LogHistoryError::out_of_range(timestamp, bound, nearest)).into())
         }
     }
 }
@@ -401,7 +415,7 @@ pub(crate) fn timestamp_to_version(
     timestamp: Timestamp,
     bound: Bound,
     resolved_commit_type: HistoryCommitType,
-) -> KernelResult<CommitAt, LogHistoryError> {
+) -> Result<CommitAt> {
     run_workflow_with_engine!(engine, async move |channel| {
         let result = timestamp_to_version_with_channel(
             snapshot,
@@ -410,9 +424,8 @@ pub(crate) fn timestamp_to_version(
             bound,
             resolved_commit_type,
         );
-        Ok(result.await)
+        result.await
     })
-    .map_err(|error| LogHistoryError::internal("timestamp conversion workflow failed", error))?
 }
 
 async fn timestamp_to_version_with_channel(
@@ -421,14 +434,15 @@ async fn timestamp_to_version_with_channel(
     timestamp: Timestamp,
     bound: Bound,
     resolved_commit_type: HistoryCommitType,
-) -> KernelResult<CommitAt, LogHistoryError> {
+) -> Result<CommitAt> {
     // Short-circuit: compare against snapshot's timestamp to avoid log segment rebuild.
     // This optimization mirrors Delta Spark and Java Kernel behavior.
     let snap_ts = snapshot
         .reader()
         .get_timestamp_with_channel(channel)
         .await
-        .map_err(|e| LogHistoryError::internal("failed to get snapshot timestamp", e))?;
+        .map_err(|e| history_context("failed to get snapshot timestamp", e))?;
+
     match (timestamp.cmp(&snap_ts), bound) {
         // Exact match: snapshot version satisfies both bounds
         (Ordering::Equal, _) => return Ok(CommitAt::new(snapshot.version(), snap_ts)),
@@ -438,11 +452,12 @@ async fn timestamp_to_version_with_channel(
         }
         // Timestamp after snapshot: for LeastUpper, no version exists
         (Ordering::Greater, Bound::LeastUpper) => {
-            return Err(LogHistoryError::out_of_range(
+            return Err(DeltaError::from(LogHistoryError::out_of_range(
                 timestamp,
                 bound,
                 NearestTimestamp::Latest(snap_ts),
-            ));
+            ))
+            .into());
         }
         // Timestamp before snapshot: need to search the log
         _ => {}
@@ -468,10 +483,8 @@ async fn timestamp_to_version_with_channel(
                 HistoryCommitType::Recreatable,
             )
             .await
-            .map_err(|e| match e {
-                DeltaError::LogHistory(inner) => *inner,
-                _ => LogHistoryError::internal("failed to get earliest commit", e),
-            })?;
+            .map_err(|e| history_context("failed to get earliest commit", e))?;
+
             let limit = snapshot
                 .version()
                 .checked_sub(earliest)
@@ -485,7 +498,8 @@ async fn timestamp_to_version_with_channel(
                             snapshot.version()
                         )),
                     )
-                })?;
+                })
+                .map_err(crate::KernelError::from)?;
             Some(limit)
         }
     };
@@ -502,9 +516,8 @@ async fn timestamp_to_version_with_channel(
         staged_log_tail,
     )
     .await
-    .map_err(|e| {
-        LogHistoryError::internal("failed to build log segment for timestamp conversion", e)
-    })?;
+    .map_err(|e| history_context("failed to build log segment for timestamp conversion", e))?;
+
     debug_assert!(
         !log_segment.listed.ascending_commit_files.is_empty(),
         "LogSegment should ensure that a segment is non-empty"
@@ -514,7 +527,8 @@ async fn timestamp_to_version_with_channel(
     // Determine the type of timestamp search. The search may either be over file modification
     // timestamps or over In-Commit Timestamps.
     let commits = &log_segment.listed.ascending_commit_files;
-    let search_bounds = get_timestamp_search_bounds(snapshot, &log_segment, timestamp)?;
+    let search_bounds = get_timestamp_search_bounds(snapshot, &log_segment, timestamp)
+        .map_err(crate::KernelError::from)?;
 
     match search_bounds {
         TimestampSearchBounds::ExactMatch(version) => Ok(CommitAt::new(version, timestamp)),
@@ -524,22 +538,25 @@ async fn timestamp_to_version_with_channel(
         }
         TimestampSearchBounds::FileModificationSearch => {
             linear_search_file_mod_timestamps(commits, timestamp, bound)
+                .map_err(|e| DeltaError::from(e).into())
         }
         TimestampSearchBounds::FileModificationSearchUntil {
             index,
             ict_enablement_version,
             ict_enablement_timestamp,
         } => {
-            linear_search_file_mod_timestamps(&commits[..index], timestamp, bound).or_else(|e| {
-                // For LeastUpper, if no version found in pre-ICT region, the ICT enablement
-                // version is the answer (protocol guarantees enablementTs > prev_mod_time)
-                match (&e, bound) {
-                    (LogHistoryError::TimestampOutOfRange { .. }, Bound::LeastUpper) => Ok(
-                        CommitAt::new(ict_enablement_version, ict_enablement_timestamp),
-                    ),
-                    _ => Err(e),
-                }
-            })
+            linear_search_file_mod_timestamps(&commits[..index], timestamp, bound)
+                .or_else(|e| {
+                    // For LeastUpper, if no version found in pre-ICT region, the ICT enablement
+                    // version is the answer (protocol guarantees enablementTs > prev_mod_time)
+                    match (&e, bound) {
+                        (LogHistoryError::TimestampOutOfRange { .. }, Bound::LeastUpper) => Ok(
+                            CommitAt::new(ict_enablement_version, ict_enablement_timestamp),
+                        ),
+                        _ => Err(e),
+                    }
+                })
+                .map_err(|e| DeltaError::from(e).into())
         }
     }
 }
@@ -574,7 +591,7 @@ pub fn latest_version_as_of(
     engine: &dyn Engine,
     timestamp: Timestamp,
     resolved_commit_type: HistoryCommitType,
-) -> KernelResult<CommitAt> {
+) -> Result<CommitAt> {
     run_workflow_with_engine!(engine, |channel| {
         latest_version_as_of_with_channel(snapshot, channel, timestamp, resolved_commit_type)
     })
@@ -599,7 +616,7 @@ async fn latest_version_as_of_with_channel(
     channel: &Channel,
     timestamp: Timestamp,
     resolved_commit_type: HistoryCommitType,
-) -> KernelResult<CommitAt> {
+) -> Result<CommitAt> {
     timestamp_to_version_with_channel(
         snapshot,
         channel,
@@ -608,7 +625,6 @@ async fn latest_version_as_of_with_channel(
         resolved_commit_type,
     )
     .await
-    .map_err(Into::into)
 }
 
 /// Gets the first [`CommitAt`] (version and timestamp) with a timestamp at or after `timestamp`.
@@ -640,7 +656,7 @@ pub fn first_version_after(
     engine: &dyn Engine,
     timestamp: Timestamp,
     resolved_commit_type: HistoryCommitType,
-) -> KernelResult<CommitAt> {
+) -> Result<CommitAt> {
     run_workflow_with_engine!(engine, |channel| {
         first_version_after_with_channel(snapshot, channel, timestamp, resolved_commit_type)
     })
@@ -665,7 +681,7 @@ async fn first_version_after_with_channel(
     channel: &Channel,
     timestamp: Timestamp,
     resolved_commit_type: HistoryCommitType,
-) -> KernelResult<CommitAt> {
+) -> Result<CommitAt> {
     timestamp_to_version_with_channel(
         snapshot,
         channel,
@@ -674,7 +690,6 @@ async fn first_version_after_with_channel(
         resolved_commit_type,
     )
     .await
-    .map_err(Into::into)
 }
 
 /// Converts a timestamp range to a corresponding version range.
@@ -725,7 +740,7 @@ pub fn timestamp_range_to_versions(
     engine: &dyn Engine,
     start_timestamp: Timestamp,
     end_timestamp: Option<Timestamp>,
-) -> KernelResult<(Version, Option<Version>)> {
+) -> Result<(Version, Option<Version>)> {
     run_workflow_with_engine!(engine, |channel| {
         timestamp_range_to_versions_with_channel(snapshot, channel, start_timestamp, end_timestamp)
     })
@@ -750,15 +765,15 @@ async fn timestamp_range_to_versions_with_channel(
     channel: &Channel,
     start_timestamp: Timestamp,
     end_timestamp: Option<Timestamp>,
-) -> KernelResult<(Version, Option<Version>)> {
+) -> Result<(Version, Option<Version>)> {
     if let Some(end_timestamp) = end_timestamp {
         // The `start_timestamp` must be no greater than the `end_timestamp`.
         require!(
             start_timestamp <= end_timestamp,
-            LogHistoryError::InvalidTimestampRange {
+            DeltaError::from(LogHistoryError::InvalidTimestampRange {
                 start_timestamp,
                 end_timestamp
-            }
+            })
             .into()
         );
     }
@@ -801,11 +816,11 @@ async fn timestamp_range_to_versions_with_channel(
             // return an [`LogHistoryError::EmptyTimestampRange`].
             require!(
                 start_version <= end_version,
-                DeltaError::from(LogHistoryError::EmptyTimestampRange {
+                crate::Error::from(DeltaError::from(LogHistoryError::EmptyTimestampRange {
                     start_timestamp,
                     end_timestamp: end,
                     between_version: end_version,
-                })
+                }))
             );
 
             Ok(end_version)
@@ -841,7 +856,7 @@ fn get_earliest_published_commit_version(
     engine: &dyn Engine,
     log_root: &Url,
     earliest_ratified_commit_version: Option<Version>,
-) -> KernelResult<Version> {
+) -> Result<Version> {
     run_workflow_with_engine!(engine, |channel| {
         get_earliest_published_commit_version_with_channel(
             channel,
@@ -861,10 +876,10 @@ async fn get_earliest_published_commit_version_with_channel(
     channel: &Channel,
     log_root: &Url,
     earliest_ratified_commit_version: Option<Version>,
-) -> KernelResult<Version> {
+) -> Result<Version> {
     // Listing inherits any token bound to the engine's storage handler.
     // TODO(#3188): accept cancellation tokens on the history-manager entry points.
-    list_delta_log_generator(channel, log_root, 0, Version::MAX)
+    Ok(list_delta_log_generator(channel, log_root, 0, Version::MAX)
         .await?
         .filter_ok(|f: &ParsedLogPath| f.file_type == LogPathFileType::Commit)
         .bind(channel)
@@ -882,7 +897,7 @@ async fn get_earliest_published_commit_version_with_channel(
             DeltaError::from(LogHistoryError::NoCommitsFound {
                 log_root: log_root.clone(),
             })
-        })
+        })?)
 }
 
 /// Returns the earliest table version that can be fully reconstructed, and from which we can replay
@@ -910,7 +925,7 @@ fn get_earliest_recreatable_commit(
     engine: &dyn Engine,
     log_root: &Url,
     earliest_ratified_commit_version: Option<Version>,
-) -> KernelResult<Version> {
+) -> Result<Version> {
     run_workflow_with_engine!(engine, |channel| {
         get_earliest_recreatable_commit_with_channel(
             channel,
@@ -925,7 +940,7 @@ async fn get_earliest_recreatable_commit_with_channel(
     channel: &Channel,
     log_root: &Url,
     earliest_ratified_commit_version: Option<Version>,
-) -> KernelResult<Version> {
+) -> Result<Version> {
     let mut last_complete_checkpoint: Option<Version> = None;
     // Tracks (version, num_parts) -> set of part numbers observed so far, for multi-part
     // checkpoint completeness.
@@ -991,18 +1006,21 @@ async fn get_earliest_recreatable_commit_with_channel(
         // Commits exist, but none is anchored by commit 0 or a complete checkpoint.
         return Err(DeltaError::from(LogHistoryError::NoRecreatableCommit {
             log_root: log_root.clone(),
-        }));
+        })
+        .into());
     }
     if earliest_ratified_commit_version == Some(0) {
         // Broken CCv2 invariant: the catalog ratified commit 0, but no published commit exists.
         return Err(DeltaError::generic(format!(
             "expected a published v0 commit for catalog-managed table {log_root}, \
              but the log listing returned no commits"
-        )));
+        ))
+        .into());
     }
     Err(DeltaError::from(LogHistoryError::NoCommitsFound {
         log_root: log_root.clone(),
-    }))
+    })
+    .into())
 }
 
 /// Selects which commit the [`get_earliest_commit`] query returns.
@@ -1044,7 +1062,7 @@ pub fn get_earliest_commit(
     log_root: &Url,
     earliest_ratified_commit_version: Option<Version>,
     commit_type: HistoryCommitType,
-) -> KernelResult<Version> {
+) -> Result<Version> {
     run_workflow_with_engine!(engine, |channel| {
         get_earliest_commit_with_channel(
             channel,
@@ -1061,7 +1079,7 @@ async fn get_earliest_commit_with_channel(
     log_root: &Url,
     earliest_ratified_commit_version: Option<Version>,
     commit_type: HistoryCommitType,
-) -> KernelResult<Version> {
+) -> Result<Version> {
     match commit_type {
         HistoryCommitType::Published => {
             get_earliest_published_commit_version_with_channel(
@@ -1127,7 +1145,7 @@ mod tests {
     use crate::utils::FoldWithOption as _;
     use crate::{
         EngineData, FileDataReadResultIterator, FileMeta, FileSize, FilteredEngineData,
-        JsonHandler, KernelError, KernelResultIterator, PredicateRef, Version,
+        JsonHandler, KernelError, PredicateRef, ResultIterator, Version,
     };
 
     fn get_test_schema() -> SchemaRef {
@@ -1477,7 +1495,7 @@ mod tests {
         match expected {
             Some(commit) => assert_eq!(res.unwrap(), commit),
             None => assert!(
-                matches!(res, Err(LogHistoryError::TimestampOutOfRange { .. })),
+                matches!(res, Err(crate::Error::Kernel(KernelError::LogHistory(ref e))) if matches!(**e, LogHistoryError::TimestampOutOfRange { .. })),
                 "{res:?}"
             ),
         }
@@ -1516,7 +1534,7 @@ mod tests {
         match expected {
             Some(commit) => assert_eq!(res.unwrap(), commit),
             None => assert!(
-                matches!(res, Err(LogHistoryError::TimestampOutOfRange { .. })),
+                matches!(res, Err(crate::Error::Kernel(KernelError::LogHistory(ref e))) if matches!(**e, LogHistoryError::TimestampOutOfRange { .. })),
                 "{res:?}"
             ),
         }
@@ -1551,7 +1569,7 @@ mod tests {
         match expected {
             Some(commit) => assert_eq!(res.unwrap(), commit),
             None => assert!(
-                matches!(res, Err(LogHistoryError::TimestampOutOfRange { .. })),
+                matches!(res, Err(crate::Error::Kernel(KernelError::LogHistory(ref e))) if matches!(**e, LogHistoryError::TimestampOutOfRange { .. })),
                 "{res:?}"
             ),
         }
@@ -1601,7 +1619,7 @@ mod tests {
         match expected {
             Some(commit) => assert_eq!(res.unwrap(), commit),
             None => assert!(
-                matches!(res, Err(LogHistoryError::TimestampOutOfRange { .. })),
+                matches!(res, Err(crate::Error::Kernel(KernelError::LogHistory(ref e))) if matches!(**e, LogHistoryError::TimestampOutOfRange { .. })),
                 "{res:?}"
             ),
         }
@@ -1656,9 +1674,12 @@ mod tests {
             HistoryCommitType::Published,
         )
         .unwrap_err();
+        let crate::Error::Kernel(KernelError::LogHistory(err)) = err else {
+            panic!("expected log history error: {err:?}")
+        };
         let LogHistoryError::TimestampOutOfRange {
             nearest_timestamp, ..
-        } = err
+        } = *err
         else {
             panic!("expected TimestampOutOfRange, got {err:?}");
         };
@@ -1692,7 +1713,7 @@ mod tests {
             HistoryCommitType::Published,
         );
         assert!(
-            matches!(res, Err(LogHistoryError::Internal { .. })),
+            matches!(res, Err(crate::Error::Kernel(KernelError::LogHistory(ref e))) if matches!(**e, LogHistoryError::Internal { .. })),
             "Expected internal error for missing ICT: {res:?}"
         );
     }
@@ -1838,7 +1859,7 @@ mod tests {
         assert!(
             matches!(
                 res,
-                Err(crate::KernelError::LogHistory(ref e))
+                Err(crate::Error::Kernel(crate::KernelError::LogHistory(ref e)))
                     if matches!(**e, LogHistoryError::InvalidTimestampRange { .. })
             ),
             "{res:?}"
@@ -1865,7 +1886,7 @@ mod tests {
         assert!(
             matches!(
                 res,
-                Err(crate::KernelError::LogHistory(ref e))
+                Err(crate::Error::Kernel(crate::KernelError::LogHistory(ref e)))
                     if matches!(**e, LogHistoryError::EmptyTimestampRange { between_version: 0, .. })
             ),
             "{res:?}"
@@ -2125,7 +2146,7 @@ mod tests {
         match expected {
             Some(commit) => assert_eq!(res.unwrap(), commit),
             None => assert!(
-                matches!(res, Err(LogHistoryError::TimestampOutOfRange { .. })),
+                matches!(res, Err(crate::Error::Kernel(KernelError::LogHistory(ref e))) if matches!(**e, LogHistoryError::TimestampOutOfRange { .. })),
                 "{res:?}"
             ),
         }
@@ -2304,7 +2325,9 @@ mod tests {
         let engine = CancellableEngine::new(&engine, token);
         let result = get_earliest_commit(&engine, &log_root, None, commit_type);
         if cancelled {
-            assert!(matches!(result, Err(KernelError::Cancelled)));
+            assert!(
+                matches!(result, Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled))
+            );
         } else {
             assert_eq!(result.unwrap(), 0);
         }
@@ -2332,7 +2355,10 @@ mod tests {
             Bound::LeastUpper => first_version_after(&snapshot, &engine, 150, commit_type),
         };
         if cancelled {
-            assert!(matches!(result, Err(KernelError::Cancelled)), "{result:?}");
+            assert!(
+                matches!(result, Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled)),
+                "{result:?}"
+            );
         } else {
             let expected = match bound {
                 Bound::GreatestLower => CommitAt::new(0, 100),
@@ -2385,9 +2411,9 @@ mod tests {
         fn write_json_file(
             &self,
             path: &Url,
-            data: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
+            data: Box<dyn ResultIterator<FilteredEngineData> + '_>,
             overwrite: bool,
-        ) -> KernelResult<FileSize> {
+        ) -> Result<FileSize> {
             self.inner.write_json_file(path, data, overwrite)
         }
     }
@@ -2424,13 +2450,13 @@ mod tests {
         assert_eq!(json.target_reads.load(AtomicOrdering::SeqCst), 2);
         if cancelled {
             assert!(matches!(
-                result.map_err(KernelError::from),
-                Err(KernelError::Cancelled)
+                result,
+                Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled)
             ));
         } else {
             assert!(matches!(
                 result,
-                Err(LogHistoryError::TimestampOutOfRange {
+                Err(crate::Error::Kernel(KernelError::LogHistory(e))) if matches!(*e, LogHistoryError::TimestampOutOfRange {
                     nearest_timestamp: NearestTimestamp::Unknown,
                     ..
                 })
@@ -2555,15 +2581,18 @@ mod tests {
         match expected {
             Expected::Version(v) => assert_eq!(res.unwrap(), v),
             Expected::NoCommitsFound => assert!(
-                matches!(&res, Err(DeltaError::LogHistory(e)) if matches!(**e, LogHistoryError::NoCommitsFound { .. })),
+                matches!(&res, Err(crate::Error::Kernel(DeltaError::LogHistory(e))) if matches!(**e, LogHistoryError::NoCommitsFound { .. })),
                 "expected NoCommitsFound error, got {res:?}"
             ),
             Expected::NoRecreatableCommit => assert!(
-                matches!(&res, Err(DeltaError::LogHistory(e)) if matches!(**e, LogHistoryError::NoRecreatableCommit { .. })),
+                matches!(&res, Err(crate::Error::Kernel(DeltaError::LogHistory(e))) if matches!(**e, LogHistoryError::NoRecreatableCommit { .. })),
                 "expected NoRecreatableCommit error, got {res:?}"
             ),
             Expected::CCv2MissingV0FilesystemCommit => {
-                assert!(matches!(res, Err(DeltaError::Generic(_))), "{res:?}")
+                assert!(
+                    matches!(res, Err(crate::Error::Kernel(DeltaError::Generic(_)))),
+                    "{res:?}"
+                )
             }
         }
     }
@@ -2630,11 +2659,14 @@ mod tests {
         match expected {
             Expected::Version(v) => assert_eq!(res.unwrap(), v),
             Expected::NoCommitsFound => assert!(
-                matches!(res, Err(DeltaError::LogHistory(ref e)) if matches!(**e, LogHistoryError::NoCommitsFound { .. })),
+                matches!(res, Err(crate::Error::Kernel(DeltaError::LogHistory(ref e))) if matches!(**e, LogHistoryError::NoCommitsFound { .. })),
                 "{res:?}"
             ),
             Expected::CCv2MissingV0FilesystemCommit => {
-                assert!(matches!(res, Err(DeltaError::Generic(_))), "{res:?}")
+                assert!(
+                    matches!(res, Err(crate::Error::Kernel(DeltaError::Generic(_)))),
+                    "{res:?}"
+                )
             }
             Expected::NoRecreatableCommit => {
                 unreachable!(

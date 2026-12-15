@@ -36,7 +36,7 @@ use crate::table_properties::CheckConstraint;
 use crate::utils::{PhantomType, require};
 #[cfg(feature = "adaptive-metadata-in-dev")]
 use crate::version_as_i64;
-use crate::{DataType, EngineData, FileMeta, KernelResult, Version};
+use crate::{DataType, EngineData, Error, FileMeta, KernelResult, Result, Version};
 
 #[cfg(feature = "internal-api")]
 pub mod builder;
@@ -102,7 +102,7 @@ pub use write_state::{BoundWriteContextBuilder, RowTrackingMetadataColumns, Writ
 
 /// Type alias for a generator of [`EngineData`] results.
 pub(crate) type EngineDataResultGenerator =
-    Box<dyn Generator<Request, Item = KernelResult<Box<dyn EngineData>>, Output = ()>>;
+    Box<dyn Generator<Request, Item = Result<Box<dyn EngineData>>, Output = ()>>;
 
 /// The static instance referenced by [`add_files_schema`] that doesn't contain the dataChange
 /// column.
@@ -907,7 +907,7 @@ impl<STATE, MODE: ExecutionMode> Transaction<STATE, MODE> {
         channel: &Channel,
         commit_version: Version,
         dm_changes: &[DomainMetadata],
-    ) -> KernelResult<Option<CheckpointAction>> {
+    ) -> Result<Option<CheckpointAction>> {
         let Some(ManifestWrite::RootFile(root_manifest_file)) = &self.manifest_write else {
             return Ok(None);
         };
@@ -934,7 +934,7 @@ impl<STATE, MODE: ExecutionMode> Transaction<STATE, MODE> {
         &self,
         channel: &Channel,
         commit_info: &mut CommitInfo,
-    ) -> KernelResult<()> {
+    ) -> Result<()> {
         if self.is_adaptive_metadata_enabled() {
             commit_info.set_data_change(self.data_change);
             commit_info
@@ -950,17 +950,18 @@ impl<STATE, MODE: ExecutionMode> Transaction<STATE, MODE> {
     async fn last_manifest_commit_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<LastManifestCommit>> {
+    ) -> Result<Option<LastManifestCommit>> {
         match &self.manifest_write {
             Some(ManifestWrite::RootFile(_)) => {
                 let version = version_as_i64(self.get_commit_version())?;
-                LastManifestCommit::new(version, version).map(Some)
+                Ok(Some(LastManifestCommit::new(version, version)?))
             }
             // TODO(#3352): a manifest commit must record (its commit version, the contentRoot
             // version of its emitted checkpoint action).
             Some(ManifestWrite::Commit(_)) => Err(KernelError::unsupported(
                 "lastManifestCommit for a manifest commit is not yet supported",
-            )),
+            )
+            .into()),
             None => match &self.read_snapshot_opt {
                 Some(snapshot) => snapshot.last_manifest_commit_with_channel(channel).await,
                 None => Ok(None),
@@ -1130,10 +1131,7 @@ impl<STATE, MODE: ExecutionMode> Transaction<STATE, MODE> {
     /// Returns `None` if ICT is not enabled on the table. A feature being in the protocol
     /// (`is_feature_supported`) is not sufficient -- the `delta.enableInCommitTimestamps`
     /// property must also be `true` (`is_feature_enabled`).
-    async fn get_in_commit_timestamp_with_channel(
-        &self,
-        channel: &Channel,
-    ) -> KernelResult<Option<i64>> {
+    async fn get_in_commit_timestamp_with_channel(&self, channel: &Channel) -> Result<Option<i64>> {
         let has_ict = self
             .effective_table_config
             .is_feature_enabled(&TableFeature::InCommitTimestamp);
@@ -1248,7 +1246,7 @@ impl<STATE, MODE: ExecutionMode> Transaction<STATE, MODE> {
     async fn prepare_nonfile_actions_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<NonfileCommitActions> {
+    ) -> Result<NonfileCommitActions> {
         let set_transactions = self.set_transactions.clone();
         let in_commit_timestamp = self.get_in_commit_timestamp_with_channel(channel).await?;
         let mut kernel_commit_info = CommitInfo::new(
@@ -1432,7 +1430,7 @@ impl<STATE, MODE: ExecutionMode> Transaction<STATE, MODE> {
         }
     }
 
-    fn into_retryable(self, error: KernelError) -> RetryableTransaction<STATE, MODE> {
+    fn into_retryable(self, error: Error) -> RetryableTransaction<STATE, MODE> {
         RetryableTransaction {
             transaction: self,
             error,
@@ -1453,18 +1451,9 @@ pub struct PostCommitStats {
     pub commits_since_log_compaction: u64,
 }
 
-/// The result of attempting to commit this transaction. If the commit was
-/// successful/conflicted/retryable, the result is Ok(CommitResult), otherwise, if a nonrecoverable
-/// error occurred, the result is Err(KernelError).
+/// The outcome of a successful or recoverable commit attempt.
 ///
-/// The commit result can be one of the following:
-/// - [`CommitResult::Committed`]: the transaction was successfully committed. [PostCommitStats] and
-///   in the future a post-commit snapshot can be obtained from the committed transaction.
-/// - [`CommitResult::Conflicted`]: the transaction conflicted with an existing version. This
-///   transcation must be rebased before retrying. (currently no rebase APIs exist, caller must
-///   create new txn)
-/// - [`CommitResult::Retryable`]: an IO (retryable) error occurred during the commit. This
-///   transaction can be retried without rebasing.
+/// [`Transaction::commit`] returns `Err` for failures that cannot be retried with the transaction.
 #[derive(Debug)]
 #[must_use]
 pub enum CommitResult<STATE = UpdateTable, MODE: ExecutionMode = Imperative> {
@@ -1477,7 +1466,8 @@ pub enum CommitResult<STATE = UpdateTable, MODE: ExecutionMode = Imperative> {
     // TODO(zach): in order to make the returning of a transaction useful, we need to add APIs to
     // update the transaction to a new version etc.
     Conflicted(ConflictedTransaction<STATE, MODE>),
-    /// An IO (retryable) error occurred during the commit.
+    /// The commit operation reported [`crate::EngineErrorCondition::Io`]. Retry without rebasing.
+    /// I/O failures from the input actions propagate as errors.
     Retryable(RetryableTransaction<STATE, MODE>),
 }
 
@@ -1576,7 +1566,7 @@ pub struct RetryableTransaction<STATE = UpdateTable, MODE: ExecutionMode = Imper
     /// The transaction that failed to commit due to a retryable error.
     pub transaction: Transaction<STATE, MODE>,
     /// Transient error that caused the commit to fail.
-    pub error: KernelError,
+    pub error: Error,
 }
 
 #[cfg(test)]
@@ -1815,23 +1805,32 @@ mod tests {
         Ok(())
     }
 
-    /// A mock committer that always returns an IOError, used to test the retryable error path.
-    struct IoErrorCommitter;
+    enum IoErrorCommitter {
+        Write,
+        Action,
+    }
 
     impl Committer for IoErrorCommitter {
-        fn commit(&self, _engine: &dyn Engine, _commit: Commit) -> KernelResult<CommitResponse> {
-            Err(KernelError::IOError(std::io::Error::other(
-                "simulated IO error",
-            )))
+        fn commit(&self, engine: &dyn Engine, commit: Commit) -> Result<CommitResponse> {
+            let error = crate::EngineError::from_legacy(KernelError::IOError(
+                std::io::Error::other("simulated IO error"),
+            ));
+            match self {
+                Self::Write => Err(error.into()),
+                Self::Action => {
+                    let (metadata, _) = commit.try_into_parts(false)?;
+                    let actions = Box::new(std::iter::once(Err(error.into())));
+                    let (_, mut actions) =
+                        Commit::new(metadata, actions).try_into_engine_parts(engine, false)?;
+                    actions.next().unwrap()?;
+                    panic!("expected a failed action")
+                }
+            }
         }
         fn is_catalog_committer(&self) -> bool {
             false
         }
-        fn publish(
-            &self,
-            _engine: &dyn Engine,
-            _publish_metadata: PublishMetadata,
-        ) -> KernelResult<()> {
+        fn publish(&self, _engine: &dyn Engine, _publish_metadata: PublishMetadata) -> Result<()> {
             Ok(())
         }
     }
@@ -1841,17 +1840,16 @@ mod tests {
     struct GenericErrorCommitter;
 
     impl Committer for GenericErrorCommitter {
-        fn commit(&self, _engine: &dyn Engine, _commit: Commit) -> KernelResult<CommitResponse> {
-            Err(KernelError::generic("simulated commit error"))
+        fn commit(&self, _engine: &dyn Engine, _commit: Commit) -> Result<CommitResponse> {
+            Err(
+                crate::EngineError::from_legacy(KernelError::generic("simulated commit error"))
+                    .into(),
+            )
         }
         fn is_catalog_committer(&self) -> bool {
             false
         }
-        fn publish(
-            &self,
-            _engine: &dyn Engine,
-            _publish_metadata: PublishMetadata,
-        ) -> KernelResult<()> {
+        fn publish(&self, _engine: &dyn Engine, _publish_metadata: PublishMetadata) -> Result<()> {
             Ok(())
         }
     }
@@ -1860,18 +1858,14 @@ mod tests {
     struct MockCatalogCommitter;
 
     impl Committer for MockCatalogCommitter {
-        fn commit(&self, _engine: &dyn Engine, commit: Commit) -> KernelResult<CommitResponse> {
+        fn commit(&self, _engine: &dyn Engine, commit: Commit) -> Result<CommitResponse> {
             let _ = commit.try_into_parts(true)?;
             Ok(CommitResponse::Conflict { version: 0 })
         }
         fn is_catalog_committer(&self) -> bool {
             true
         }
-        fn publish(
-            &self,
-            _engine: &dyn Engine,
-            _publish_metadata: PublishMetadata,
-        ) -> KernelResult<()> {
+        fn publish(&self, _engine: &dyn Engine, _publish_metadata: PublishMetadata) -> Result<()> {
             Ok(())
         }
     }
@@ -1951,10 +1945,7 @@ mod tests {
         }
     }
 
-    fn create_dv_transaction(
-        snapshot: Arc<Snapshot>,
-        engine: &dyn Engine,
-    ) -> KernelResult<Transaction> {
+    fn create_dv_transaction(snapshot: Arc<Snapshot>, engine: &dyn Engine) -> Result<Transaction> {
         snapshot
             .update_table(UpdateTableOperation::Delete, "test_engine", true)
             .build(engine)
@@ -1964,7 +1955,7 @@ mod tests {
     #[rstest]
     fn test_add_files_schema(
         #[values(DataLayout::None, DataLayout::clustered(["id"]))] layout: DataLayout,
-    ) -> KernelResult<()> {
+    ) -> Result<()> {
         let engine = SyncEngine::new_with_store(Arc::new(InMemory::new()));
         let txn = create_table(
             "memory:///t",
@@ -1993,7 +1984,7 @@ mod tests {
     }
 
     #[test]
-    fn test_new_deletion_vector_path() -> KernelResult<()> {
+    fn test_new_deletion_vector_path() -> Result<()> {
         let engine = SyncEngine::new();
         let path =
             std::fs::canonicalize(PathBuf::from("./tests/data/table-with-dv-small/")).unwrap();
@@ -2029,7 +2020,7 @@ mod tests {
     }
 
     #[test]
-    fn write_state_reflects_schema_configured_on_builder() -> KernelResult<()> {
+    fn write_state_reflects_schema_configured_on_builder() -> Result<()> {
         let (engine, snapshot) = setup_non_dv_table();
         let txn = snapshot
             .clone()
@@ -2104,7 +2095,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_set_nullable_is_persisted_on_commit() -> KernelResult<()> {
+    fn schema_set_nullable_is_persisted_on_commit() -> Result<()> {
         let engine: Arc<dyn Engine> =
             Arc::new(SyncEngine::new_with_store(Arc::new(InMemory::new())));
         let schema = Arc::new(StructType::try_new([
@@ -2318,7 +2309,7 @@ mod tests {
     }
 
     #[test]
-    fn test_write_context_schemas_exclude_partition_columns() -> KernelResult<()> {
+    fn test_write_context_schemas_exclude_partition_columns() -> Result<()> {
         let engine = SyncEngine::new();
         let path = std::fs::canonicalize(PathBuf::from("./tests/data/basic_partitioned/")).unwrap();
         let url = url::Url::from_directory_path(path).unwrap();
@@ -2459,9 +2450,7 @@ mod tests {
     #[case::cm_none(ColumnMappingMode::None)]
     #[case::cm_name(ColumnMappingMode::Name)]
     #[case::cm_id(ColumnMappingMode::Id)]
-    fn test_materialized_partition_column_insert(
-        #[case] cm_mode: ColumnMappingMode,
-    ) -> KernelResult<()> {
+    fn test_materialized_partition_column_insert(#[case] cm_mode: ColumnMappingMode) -> Result<()> {
         let cm = match cm_mode {
             ColumnMappingMode::None => "none",
             ColumnMappingMode::Name => "name",
@@ -2512,7 +2501,8 @@ mod tests {
                 Arc::new(NullArray::new(1)),
                 Arc::new(Int32Array::from(vec![20])),
             ],
-        )?;
+        )
+        .map_err(KernelError::from)?;
         let rb = eval_logical_to_physical(&wc, batch)?;
 
         // With void stripped and partition literals inserted, the output names/order must match
@@ -2621,7 +2611,7 @@ mod tests {
     /// Tests that update_deletion_vectors validates table protocol requirements.
     /// Validates that attempting DV updates on unsupported tables returns protocol error.
     #[test]
-    fn test_update_deletion_vectors_unsupported_table() -> KernelResult<()> {
+    fn test_update_deletion_vectors_unsupported_table() -> Result<()> {
         let (engine, snapshot) = setup_non_dv_table();
         let mut txn = create_dv_transaction(snapshot, &engine)?;
 
@@ -2648,7 +2638,7 @@ mod tests {
             .expect_err("DV updates should require delta.enableDeletionVectors=true");
 
         assert!(
-            matches!(err, KernelError::Unsupported(_)),
+            matches!(err, Error::Kernel(KernelError::Unsupported(_))),
             "unexpected error: {err}"
         );
         assert!(
@@ -2661,7 +2651,7 @@ mod tests {
     /// Tests that update_deletion_vectors validates DV descriptors match scan files.
     /// Validates detection of mismatch between provided DV descriptors and actual files.
     #[test]
-    fn test_update_deletion_vectors_mismatch_count() -> KernelResult<()> {
+    fn test_update_deletion_vectors_mismatch_count() -> Result<()> {
         let (engine, snapshot) = setup_dv_enabled_table();
         let mut txn = create_dv_transaction(snapshot, &engine)?;
 
@@ -2685,13 +2675,11 @@ mod tests {
 
     /// Tests that a mismatch after scanning some files does not leave staged DV updates behind.
     #[test]
-    fn test_update_deletion_vectors_mismatch_does_not_mutate_transaction() -> KernelResult<()> {
+    fn test_update_deletion_vectors_mismatch_does_not_mutate_transaction() -> Result<()> {
         let (engine, snapshot) = setup_dv_enabled_table();
         let mut txn = create_dv_transaction(snapshot.clone(), &engine)?;
         let scan = snapshot.scan_builder().build()?;
-        let scan_metadata = scan
-            .scan_metadata(&engine)?
-            .collect::<KernelResult<Vec<_>>>()?;
+        let scan_metadata = scan.scan_metadata(&engine)?.collect::<Result<Vec<_>>>()?;
 
         let mut paths = Vec::new();
         for metadata in &scan_metadata {
@@ -2729,7 +2717,7 @@ mod tests {
     }
 
     #[test]
-    fn test_update_deletion_vectors_iter_error_does_not_mutate_transaction() -> KernelResult<()> {
+    fn test_update_deletion_vectors_iter_error_does_not_mutate_transaction() -> Result<()> {
         let (engine, snapshot) = setup_dv_enabled_table();
         let mut txn = create_dv_transaction(snapshot.clone(), &engine)?;
         txn.staged_data_changes.dv_matched_files.push(
@@ -2740,9 +2728,7 @@ mod tests {
         );
         let staged_len_before = txn.staged_data_changes.dv_matched_files.len();
         let scan = snapshot.scan_builder().build()?;
-        let scan_metadata = scan
-            .scan_metadata(&engine)?
-            .collect::<KernelResult<Vec<_>>>()?;
+        let scan_metadata = scan.scan_metadata(&engine)?.collect::<Result<Vec<_>>>()?;
 
         let mut paths = Vec::new();
         for metadata in &scan_metadata {
@@ -2764,7 +2750,8 @@ mod tests {
                 .map(|metadata| Ok(metadata.scan_files))
                 .chain(std::iter::once(Err(KernelError::generic(
                     "simulated scan metadata failure",
-                )))),
+                )
+                .into()))),
         );
 
         assert!(result.is_err(), "iterator error should propagate");
@@ -2779,7 +2766,7 @@ mod tests {
     /// Tests that update_deletion_vectors handles empty DV updates correctly as a no-op.
     /// This edge case occurs when a DELETE operation matches no rows.
     #[test]
-    fn test_update_deletion_vectors_empty_inputs() -> KernelResult<()> {
+    fn test_update_deletion_vectors_empty_inputs() -> Result<()> {
         let (engine, snapshot) = setup_dv_enabled_table();
         let mut txn = create_dv_transaction(snapshot, &engine)?;
 
@@ -2795,7 +2782,7 @@ mod tests {
     }
 
     #[test]
-    fn unmatched_dv_inputs_do_not_require_row_tracking_acknowledgment() -> KernelResult<()> {
+    fn unmatched_dv_inputs_do_not_require_row_tracking_acknowledgment() -> Result<()> {
         let (engine, snapshot) = setup_dv_enabled_table();
         let mut txn = create_dv_transaction(snapshot.clone(), &engine)?;
         let scan = snapshot.scan_builder().build()?;
@@ -2879,10 +2866,10 @@ mod tests {
 
     #[cfg(feature = "adaptive-metadata-in-dev")]
     #[test]
-    fn test_ctas_rejected_on_iceberg_native_v4_table() -> KernelResult<()> {
-        let tempdir = tempfile::tempdir()?;
+    fn test_ctas_rejected_on_iceberg_native_v4_table() -> Result<()> {
+        let tempdir = tempfile::tempdir().map_err(KernelError::from)?;
         let table_path = tempdir.path().join("table");
-        std::fs::create_dir(&table_path)?;
+        std::fs::create_dir(&table_path).map_err(KernelError::from)?;
         let engine = SyncEngine::new();
         let mut txn = create_table(
             table_path.to_string_lossy(),
@@ -3036,8 +3023,8 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_blind_append_rejects_create_table() -> KernelResult<()> {
-        let tempdir = tempfile::tempdir()?;
+    fn test_validate_blind_append_rejects_create_table() -> Result<()> {
+        let tempdir = tempfile::tempdir().map_err(KernelError::from)?;
         let schema = schema_ref! { nullable "id": INTEGER };
         let engine = Arc::new(crate::engine::sync::SyncEngine::new());
         let mut txn = create_table(
@@ -3097,7 +3084,7 @@ mod tests {
         // If it fails, it should NOT be an InvalidTransactionState error
         if let Err(e) = result {
             assert!(
-                !matches!(e, KernelError::InvalidTransactionState(_)),
+                !matches!(e, Error::Kernel(KernelError::InvalidTransactionState(_))),
                 "Blind append validation should have passed, got: {e}"
             );
         }
@@ -3109,25 +3096,37 @@ mod tests {
     // kernel/tests/features/dv.rs and kernel/tests/write/remove_dv.rs, which exercise
     // the full deletion vector write workflow including the DvMatchVisitor logic.
 
-    #[test]
-    fn test_commit_io_error_returns_retryable_transaction() -> Result<()> {
+    #[rstest]
+    #[case::write(IoErrorCommitter::Write, true)]
+    #[case::action(IoErrorCommitter::Action, false)]
+    fn commit_retries_only_write_io_errors(
+        #[case] committer: IoErrorCommitter,
+        #[case] retryable: bool,
+    ) -> Result<()> {
         let (engine, snapshot, _tempdir) = load_test_table("table-without-dv-small")?;
         let mut txn = snapshot
             .update_table(UpdateTableOperation::Write, "test-engine", true)
             .build(engine.as_ref())?;
         add_dummy_file(&mut txn);
-        let result = txn.commit(engine.as_ref(), &IoErrorCommitter)?;
+        let result = txn.commit(engine.as_ref(), &committer);
+        let error = match result {
+            Ok(CommitResult::Retryable(txn)) if retryable => txn.error,
+            Err(error) if !retryable => error,
+            other => panic!("Unexpected IO error disposition: {other:?}"),
+        };
+        let Error::Engine(error) = error else {
+            panic!("expected engine IO error")
+        };
+        assert!(matches!(
+            error.condition(),
+            crate::EngineErrorCondition::Io { .. }
+        ));
+        assert_eq!(error.is_input_error(), !retryable);
         assert!(
-            matches!(result, CommitResult::Retryable(_)),
-            "Expected Retryable, got: {result:?}"
+            std::error::Error::source(&error)
+                .unwrap()
+                .is::<std::io::Error>()
         );
-        if let CommitResult::Retryable(retryable) = result {
-            assert!(
-                retryable.error.to_string().contains("simulated IO error"),
-                "Unexpected error: {}",
-                retryable.error
-            );
-        }
         Ok(())
     }
 
@@ -3166,7 +3165,7 @@ mod tests {
     fn test_physical_schema_column_mapping(
         #[case] schema: SchemaRef,
         #[case] mode: ColumnMappingMode,
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         let (_engine, txn) = crate::unit_test_utils::setup_column_mapping_txn(schema, mode)?;
         let write_state = txn.write_state().unwrap();
         let write_context = write_state.write_context_builder().build().unwrap();
@@ -3216,7 +3215,7 @@ mod tests {
     /// levels. Builds a RecordBatch with logical names, evaluates the transform, and checks
     /// that the output uses physical names from the physical schema — including nested struct
     /// children.
-    fn validate_logical_to_physical_transform(mode: ColumnMappingMode) -> KernelResult<()> {
+    fn validate_logical_to_physical_transform(mode: ColumnMappingMode) -> crate::Result<()> {
         let schema = test_schema_nested();
         let (_engine, txn) = crate::unit_test_utils::setup_column_mapping_txn(schema, mode)?;
         let write_state = txn.write_state().unwrap();
@@ -3247,7 +3246,10 @@ mod tests {
         let result_batch = result.record_batch();
 
         // Verify: all field names, types, and metadata match the physical schema
-        let expected_arrow_schema: ArrowSchema = physical_schema.as_ref().try_into_arrow()?;
+        let expected_arrow_schema: ArrowSchema = physical_schema
+            .as_ref()
+            .try_into_arrow()
+            .map_err(KernelError::from)?;
         assert_eq!(result_batch.schema().as_ref(), &expected_arrow_schema);
 
         // Verify: data is preserved (id values)
@@ -3265,7 +3267,7 @@ mod tests {
     #[case::name_mode(ColumnMappingMode::Name)]
     #[case::id_mode(ColumnMappingMode::Id)]
     #[case::none_mode(ColumnMappingMode::None)]
-    fn test_logical_to_physical_transform(#[case] mode: ColumnMappingMode) -> KernelResult<()> {
+    fn test_logical_to_physical_transform(#[case] mode: ColumnMappingMode) -> crate::Result<()> {
         validate_logical_to_physical_transform(mode)
     }
 
@@ -3283,7 +3285,7 @@ mod tests {
             RowTrackingState::Suspended
         )]
         row_tracking_state: RowTrackingState,
-    ) -> KernelResult<()> {
+    ) -> Result<()> {
         // === Given every column-mapping mode and Row Tracking state ===
         let column_mapping_mode = match mode {
             ColumnMappingMode::None => "none",
@@ -3418,7 +3420,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             err,
-            crate::KernelError::Generic(e) if e.contains("This table is path-based and cannot be committed to with a catalog committer")
+            Error::Kernel(KernelError::Generic(e)) if e.contains("This table is path-based and cannot be committed to with a catalog committer")
         ));
     }
 
@@ -3436,7 +3438,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             err,
-            crate::KernelError::Generic(e) if e.contains("This table is path-based and cannot be committed to with a catalog committer")
+            Error::Kernel(KernelError::Generic(e)) if e.contains("This table is path-based and cannot be committed to with a catalog committer")
         ));
     }
 
@@ -3457,7 +3459,7 @@ mod tests {
     }
 
     impl Committer for CapturingCommitter {
-        fn commit(&self, _engine: &dyn Engine, commit: Commit) -> KernelResult<CommitResponse> {
+        fn commit(&self, _engine: &dyn Engine, commit: Commit) -> Result<CommitResponse> {
             let (commit_metadata, _actions) = commit.try_into_parts(false)?;
             *self.captured.lock().unwrap() = Some(commit_metadata.in_commit_timestamp());
             Ok(CommitResponse::Conflict {
@@ -3467,11 +3469,7 @@ mod tests {
         fn is_catalog_committer(&self) -> bool {
             false
         }
-        fn publish(
-            &self,
-            _engine: &dyn Engine,
-            _publish_metadata: PublishMetadata,
-        ) -> KernelResult<()> {
+        fn publish(&self, _engine: &dyn Engine, _publish_metadata: PublishMetadata) -> Result<()> {
             Ok(())
         }
     }
@@ -3576,7 +3574,7 @@ mod tests {
             .update_table(UpdateTableOperation::Write, "test-engine", true)
             .build(engine.as_ref())?;
         add_dummy_file(&mut txn);
-        let result = txn.commit(engine.as_ref(), &IoErrorCommitter)?;
+        let result = txn.commit(engine.as_ref(), &IoErrorCommitter::Write)?;
         assert!(matches!(result, CommitResult::Retryable(_)));
         let failure = commit_failure_event(&reporter).expect("commit failure event");
         assert_eq!(failure.reason, CommitFailureReason::RetryableIo);

@@ -213,7 +213,7 @@ mod tests {
             }), false),
         )]
         checkpoint: (CheckpointSpec, bool),
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         let (spec, use_sidecar_hint) = checkpoint;
         let mut features = FeatureSet::new().domain_metadata();
         if matches!(spec, CheckpointSpec::V2(_)) {
@@ -263,7 +263,8 @@ mod tests {
                     (0..batch.num_rows())
                         .map(|row| names.iter().any(|name| batch[*name].is_valid(row))),
                 );
-                let batch = filter_record_batch(&batch, &selected)?;
+                let batch =
+                    filter_record_batch(&batch, &selected).map_err(crate::KernelError::from)?;
                 RecordBatch::try_from_iter(
                     names
                         .iter()
@@ -273,9 +274,10 @@ mod tests {
                             Arc::new(Int64Array::from(vec![version; batch.num_rows()])) as _,
                         )]),
                 )
+                .map_err(crate::KernelError::from)
                 .map_err(Into::into)
             })
-            .collect::<KernelResult<Vec<_>>>()?;
+            .collect::<crate::Result<Vec<_>>>()?;
         assert_eq!(
             expected.iter().map(RecordBatch::num_rows).sum::<usize>(),
             names.len()
@@ -344,7 +346,9 @@ mod tests {
             names.iter().copied().chain([VERSION]).collect::<Vec<_>>(),
         );
         let actual = execute_plan(&engine, plan)?;
-        let expected = pretty_format_batches(&expected)?.to_string();
+        let expected = pretty_format_batches(&expected)
+            .map_err(crate::KernelError::from)?
+            .to_string();
         let mut expected = expected.trim().lines().collect::<Vec<_>>();
         ::test_utils::sort_lines!(expected);
         assert_batches_sorted_eq!(expected, &actual);

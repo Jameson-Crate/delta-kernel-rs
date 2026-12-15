@@ -12,7 +12,7 @@ use super::LogSegment;
 #[cfg(test)]
 use crate::Engine;
 #[cfg(test)]
-use crate::KernelResultIterator;
+use crate::ResultIterator;
 use crate::actions::visitors::DomainMetadataVisitor;
 use crate::actions::{DomainMetadata, LOG_DOMAIN_METADATA_SCHEMA};
 use crate::coroutine::generator::{BoundGenerator, Generator as _};
@@ -23,7 +23,7 @@ use crate::coroutine::kernel::run_workflow_with_engine;
 use crate::coroutine::kernel::{Channel, KernelResultGenerator};
 use crate::crc::merge_domain_metadata;
 use crate::log_replay::ActionsBatch;
-use crate::{KernelResult, RowVisitor as _, Version};
+use crate::{Result, RowVisitor as _, Version};
 
 pub(crate) type DomainMetadataMap = HashMap<String, DomainMetadata>;
 
@@ -44,7 +44,7 @@ impl LogSegment {
         base_active: &HashMap<String, DomainMetadata>,
         domains: Option<&HashSet<&str>>,
         channel: &Channel,
-    ) -> KernelResult<DomainMetadataMap> {
+    ) -> Result<DomainMetadataMap> {
         let tail = self
             .segment_after_version(base_version)
             .scan_tail_including_tombstones_with_channel(domains, channel)
@@ -78,7 +78,7 @@ impl LogSegment {
         &self,
         domains: Option<&HashSet<&str>>,
         engine: &dyn Engine,
-    ) -> KernelResult<DomainMetadataMap> {
+    ) -> Result<DomainMetadataMap> {
         run_workflow_with_engine!(engine, |channel| {
             self.scan_tail_including_tombstones_with_channel(domains, channel)
         })
@@ -88,7 +88,7 @@ impl LogSegment {
         &self,
         domains: Option<&HashSet<&str>>,
         channel: &Channel,
-    ) -> KernelResult<DomainMetadataMap> {
+    ) -> Result<DomainMetadataMap> {
         Ok(self
             .visit_domain_metadatas_with_channel(domains, channel)
             .await?
@@ -101,7 +101,7 @@ impl LogSegment {
         &self,
         domains: Option<&HashSet<&str>>,
         channel: &Channel,
-    ) -> KernelResult<DomainMetadataVisitor> {
+    ) -> Result<DomainMetadataVisitor> {
         let batches = self
             .read_domain_metadata_batches_generator(channel)
             .await?
@@ -114,7 +114,7 @@ impl LogSegment {
     fn read_domain_metadata_batches(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<impl KernelResultIterator<ActionsBatch> + use<>> {
+    ) -> Result<impl ResultIterator<ActionsBatch> + use<>> {
         iterate_prepared_result_coroutine_with_engine!(engine, |channel| {
             self.read_domain_metadata_batches_generator(channel)
         })
@@ -123,7 +123,7 @@ impl LogSegment {
     async fn read_domain_metadata_batches_generator(
         &self,
         channel: &Channel,
-    ) -> KernelResult<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
+    ) -> Result<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
         self.read_actions_generator(channel, LOG_DOMAIN_METADATA_SCHEMA.clone())
             .await
     }
@@ -137,9 +137,9 @@ impl LogSegment {
 /// (`removed=true`) — removed domain metadatas will _never_ be present in the returned map.
 #[instrument(name = "domain_metadata.scan", skip_all, fields(domains = ?domains.map(|d| d.iter().collect::<Vec<_>>())), err)]
 pub(crate) async fn scan_domain_metadata_actions(
-    actions: impl BoundGenerator<Item = KernelResult<ActionsBatch>, Output = ()> + Unpin,
+    actions: impl BoundGenerator<Item = Result<ActionsBatch>, Output = ()> + Unpin,
     domains: Option<&HashSet<&str>>,
-) -> KernelResult<DomainMetadataMap> {
+) -> Result<DomainMetadataMap> {
     let visitor = visit_domain_metadata_actions(actions, domains);
     Ok(visitor.await?.into_domain_metadatas())
 }
@@ -148,9 +148,9 @@ pub(crate) async fn scan_domain_metadata_actions(
 /// filter stops reading once every requested domain is found. The caller chooses whether to keep
 /// or strip tombstones from the returned visitor.
 async fn visit_domain_metadata_actions(
-    mut actions: impl BoundGenerator<Item = KernelResult<ActionsBatch>, Output = ()> + Unpin,
+    mut actions: impl BoundGenerator<Item = Result<ActionsBatch>, Output = ()> + Unpin,
     domains: Option<&HashSet<&str>>,
-) -> KernelResult<DomainMetadataVisitor> {
+) -> Result<DomainMetadataVisitor> {
     let domain_filter = domains.map(|set| {
         set.iter()
             .map(|s| s.to_string())
@@ -189,14 +189,14 @@ mod tests {
     use crate::schema::schema_ref;
     use crate::transaction::UpdateTableOperation;
     use crate::transaction::create_table::create_table as create_table_txn;
-    use crate::{Engine, KernelResult, KernelResultIterator, RowVisitor as _, Snapshot};
+    use crate::{Engine, Result, ResultIterator, RowVisitor as _, Snapshot};
 
     /// Drives the async [`scan_domain_metadata_actions`] over `batches` through `engine`.
     fn scan_domain_metadata_actions_with_engine(
         engine: &dyn Engine,
-        batches: impl KernelResultIterator<ActionsBatch> + 'static,
+        batches: impl ResultIterator<ActionsBatch> + 'static,
         domains: Option<&HashSet<&str>>,
-    ) -> KernelResult<DomainMetadataMap> {
+    ) -> Result<DomainMetadataMap> {
         run_workflow_with_engine!(engine, |channel| {
             scan_domain_metadata_actions(batches.into_generator().bind(channel), domains)
         })

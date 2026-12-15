@@ -48,7 +48,7 @@ use crate::schema::{
 };
 use crate::snapshot::IncrementalReplay;
 use crate::utils::require;
-use crate::{FileMeta, KernelError, KernelResult, RowVisitor, Version};
+use crate::{FileMeta, KernelError, KernelResult, Result, RowVisitor, Version};
 
 static REPLAY_SCHEMA: LazyLock<SchemaRef> = lazy_schema_ref! {
     // size is the only Add leaf the visitor reads, and it is required, so its presence marks
@@ -94,7 +94,7 @@ impl LogSegment {
         channel: &Channel,
         base: Option<&Arc<Crc>>,
         incremental_replay: IncrementalReplay,
-    ) -> KernelResult<Option<(Arc<Crc>, ProtocolMetadataSource)>> {
+    ) -> Result<Option<(Arc<Crc>, ProtocolMetadataSource)>> {
         let Some(base) = base else {
             return Ok(None);
         };
@@ -120,7 +120,7 @@ impl LogSegment {
         &self,
         engine: &dyn Engine,
         in_memory_base: Option<&Arc<Crc>>,
-    ) -> KernelResult<Option<Arc<Crc>>> {
+    ) -> Result<Option<Arc<Crc>>> {
         run_workflow_with_engine!(engine, |channel| {
             self.pick_latest_base_crc_with_channel(channel, in_memory_base)
         })
@@ -130,7 +130,7 @@ impl LogSegment {
         &self,
         channel: &Channel,
         in_memory_base: Option<&Arc<Crc>>,
-    ) -> KernelResult<Option<Arc<Crc>>> {
+    ) -> Result<Option<Arc<Crc>>> {
         let preferred_disk_crc = self
             .listed
             .latest_crc_file
@@ -151,14 +151,14 @@ impl LogSegment {
     /// Returns None when there is no CRC file or a non-cancellation read failure. The CRC may be
     /// stale (older than `end_version`).
     #[cfg(all(test, feature = "adaptive-metadata-in-dev"))]
-    pub(crate) fn read_latest_crc(&self, engine: &dyn Engine) -> KernelResult<Option<Arc<Crc>>> {
+    pub(crate) fn read_latest_crc(&self, engine: &dyn Engine) -> Result<Option<Arc<Crc>>> {
         run_workflow_with_engine!(engine, |channel| self.read_latest_crc_with_channel(channel))
     }
 
     pub(crate) async fn read_latest_crc_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<Arc<Crc>>> {
+    ) -> Result<Option<Arc<Crc>>> {
         self.pick_latest_base_crc_with_channel(channel, /* in_memory_base */ None)
             .await
     }
@@ -167,11 +167,7 @@ impl LogSegment {
     /// `(base_crc.version, self.end_version]` and applying the resulting delta to
     /// `base_crc` via [`Crc::apply`].
     #[cfg(test)]
-    pub(crate) fn build_crc_from_base(
-        &self,
-        engine: &dyn Engine,
-        base_crc: &Crc,
-    ) -> KernelResult<Crc> {
+    pub(crate) fn build_crc_from_base(&self, engine: &dyn Engine, base_crc: &Crc) -> Result<Crc> {
         run_workflow_with_engine!(engine, |channel| {
             self.build_crc_from_base_with_channel(channel, base_crc)
         })
@@ -187,7 +183,7 @@ impl LogSegment {
         &self,
         channel: &Channel,
         base_crc: &Crc,
-    ) -> KernelResult<Crc> {
+    ) -> Result<Crc> {
         let seed_histogram = base_crc
             .file_stats()
             .and_then(|s| s.file_size_histogram())
@@ -214,7 +210,7 @@ impl LogSegment {
     pub(crate) async fn build_crc_from_checkpoint_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<Crc>> {
+    ) -> Result<Option<Crc>> {
         let Some(version) = self.checkpoint_version else {
             return Ok(None);
         };
@@ -249,10 +245,7 @@ impl LogSegment {
     /// Returns `None` if protocol or metadata could not be recovered. File stats degrade to
     /// [`Indeterminate`](FileStatsState::Indeterminate) if the replay is not incremental-safe.
     #[cfg(test)]
-    pub(crate) fn build_crc_from_version_zero(
-        &self,
-        engine: &dyn Engine,
-    ) -> KernelResult<Option<Crc>> {
+    pub(crate) fn build_crc_from_version_zero(&self, engine: &dyn Engine) -> Result<Option<Crc>> {
         run_workflow_with_engine!(engine, |channel| {
             self.build_crc_from_version_zero_with_channel(channel)
         })
@@ -261,19 +254,20 @@ impl LogSegment {
     pub(crate) async fn build_crc_from_version_zero_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<Crc>> {
+    ) -> Result<Option<Crc>> {
         require!(
             self.checkpoint_version.is_none(),
             KernelError::internal_error(
                 "build_crc_from_version_zero called with a checkpoint present"
             )
+            .into()
         );
         let Some(first) = self.listed.ascending_commit_files.first() else {
             return Ok(None);
         };
         // A log with no checkpoint must start at version 0; a higher first version means a table
         // truncated without a checkpoint.
-        require!(first.version == 0, KernelError::MissingVersion(0));
+        require!(first.version == 0, KernelError::MissingVersion(0).into());
         let delta = self.replay_commits_into_crc_delta_with_channel(
             channel,
             self.listed.ascending_commit_files.iter(),
@@ -295,7 +289,7 @@ impl LogSegment {
         engine: &dyn Engine,
         base_version: Version,
         seed_histogram: Option<FileSizeHistogram>,
-    ) -> KernelResult<CrcDelta> {
+    ) -> Result<CrcDelta> {
         run_workflow_with_engine!(engine, |channel| {
             self.build_crc_delta_from_base_with_channel(channel, base_version, seed_histogram)
         })
@@ -306,7 +300,7 @@ impl LogSegment {
         channel: &Channel,
         base_version: Version,
         seed_histogram: Option<FileSizeHistogram>,
-    ) -> KernelResult<CrcDelta> {
+    ) -> Result<CrcDelta> {
         require!(
             base_version < self.end_version,
             KernelError::internal_error(format!(
@@ -314,6 +308,7 @@ impl LogSegment {
                  than end_version ({})",
                 base_version, self.end_version,
             ))
+            .into()
         );
 
         let deltas: Vec<_> = self
@@ -332,6 +327,7 @@ impl LogSegment {
                 base_version + 1,
                 first_above,
             ))
+            .into()
         );
 
         self.replay_commits_into_crc_delta_with_channel(channel, deltas.into_iter(), seed_histogram)
@@ -347,7 +343,7 @@ impl LogSegment {
         channel: &Channel,
         mut ascending_commits: impl DoubleEndedIterator<Item = &'a ParsedLogPath>,
         seed_histogram: Option<FileSizeHistogram>,
-    ) -> KernelResult<CrcDelta> {
+    ) -> Result<CrcDelta> {
         // Replay newest-first: ICT capture reads from the newest commit only.
         let newest = ascending_commits.next_back();
         let locations: Vec<FileMeta> = newest
@@ -1542,7 +1538,7 @@ mod tests {
         .unwrap();
         assert!(matches!(
             segment.build_crc_from_version_zero(&engine),
-            Err(KernelError::MissingVersion(0))
+            Err(crate::Error::Kernel(KernelError::MissingVersion(0)))
         ));
     }
 }

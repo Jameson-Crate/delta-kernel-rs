@@ -43,7 +43,7 @@ pub use self::attach::Attached;
 use super::witness::invoke_witness;
 use super::{Channel, KernelFuture};
 use crate::utils::PhantomType;
-use crate::{KernelError, KernelResult};
+use crate::{KernelError, KernelResult, Result};
 
 // === Core generator protocol ===
 
@@ -134,7 +134,7 @@ pub trait GeneratorExt {
     /// Counterpart of [`Iterator::flatten`]: yields the elements of each collection-valued item.
     ///
     /// Page-request failures remain control-plane `Err`. Collection elements are yielded as-is,
-    /// including when the element type is [`KernelResult`]. Inner completion value is preserved.
+    /// including when the element type is [`Result`]. Inner completion value is preserved.
     fn flatten<I>(self) -> Flatten<Self, I>
     where
         Self: Sized,
@@ -220,7 +220,7 @@ pub trait BoundGenerator: Send {
     fn poll_step(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<Self::Item, Self::Output>>>;
+    ) -> Poll<Result<GeneratorStep<Self::Item, Self::Output>>>;
 
     /// Waits for the next item, returning `Ok(None)` when the generator is exhausted.
     ///
@@ -244,7 +244,7 @@ pub trait BoundGenerator: Send {
     /// stopping at the first item or generator error.
     fn try_collect<T, C>(mut self) -> impl KernelFuture<C>
     where
-        Self: Sized + Unpin + BoundGenerator<Item = KernelResult<T>, Output = ()>,
+        Self: Sized + Unpin + BoundGenerator<Item = Result<T>, Output = ()>,
         T: Send + 'static,
         C: Default + Extend<T> + Send,
     {
@@ -290,7 +290,7 @@ impl<G: BoundGenerator + Unpin + ?Sized> BoundGenerator for Box<G> {
     fn poll_step(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<G::Item, G::Output>>> {
+    ) -> Poll<Result<GeneratorStep<G::Item, G::Output>>> {
         Pin::new(&mut **self.get_mut()).poll_step(context)
     }
 }
@@ -344,7 +344,7 @@ impl<'g, P: Send + 'static, Y: Send + 'g, O: Send + 'static> Generator<P>
 pub struct GeneratorBody<'a, Y: Send + 'a, O = ()> {
     body: Option<Pin<Box<dyn KernelFuture<O> + 'a>>>,
     yields: Arc<YieldQueue<Y>>,
-    terminal: Option<KernelResult<O>>,
+    terminal: Option<Result<O>>,
 }
 
 impl<'a, Y: Send + 'a, O> Unpin for GeneratorBody<'a, Y, O> {}
@@ -356,7 +356,7 @@ impl<'a, Y: Send + 'a> GeneratorBody<'a, Y> {
     ///
     /// Calling this method after receiving anything other than `Ok(Some(_))` is a logic error.
     #[cfg_attr(not(feature = "internal-api"), expect(dead_code))]
-    pub async fn next(&mut self) -> KernelResult<Option<Y>> {
+    pub async fn next(&mut self) -> Result<Option<Y>> {
         BoundGenerator::next(self).await
     }
 }
@@ -375,21 +375,22 @@ impl<'a, Y: Send + 'a, O> GeneratorBody<'a, Y, O> {
         }
     }
 
-    fn take_ready_step(&mut self) -> Option<KernelResult<GeneratorStep<Y, O>>> {
+    fn take_ready_step(&mut self) -> Option<Result<GeneratorStep<Y, O>>> {
         if let Some(result) = self.yields.pop().transpose() {
-            return Some(result.map(GeneratorStep::Yield));
+            return Some(result.map(GeneratorStep::Yield).map_err(Into::into));
         }
         Some(self.terminal.take()?.map(GeneratorStep::Done))
     }
 
-    fn poll_step(&mut self, context: &mut Context<'_>) -> Poll<KernelResult<GeneratorStep<Y, O>>> {
+    fn poll_step(&mut self, context: &mut Context<'_>) -> Poll<Result<GeneratorStep<Y, O>>> {
         if let Some(result) = self.take_ready_step() {
             return Poll::Ready(result);
         }
         let Some(body) = self.body.as_mut() else {
             return Poll::Ready(Err(KernelError::internal_error(
                 "generator advanced after completion",
-            )));
+            )
+            .into()));
         };
         if let Poll::Ready(result) = body.as_mut().poll(context) {
             self.body = None;
@@ -406,7 +407,7 @@ impl<'a, Y: Send + 'a, O: Send + 'static> BoundGenerator for GeneratorBody<'a, Y
     fn poll_step(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<Y, O>>> {
+    ) -> Poll<Result<GeneratorStep<Y, O>>> {
         self.get_mut().poll_step(context)
     }
 }
@@ -612,7 +613,7 @@ impl<'a, P: Send + 'static, Y: Send> GeneratorChannel<'a, P, Y> {
 
     /// Forward every item from `generator` and return its completion.
     #[internal_api]
-    pub(crate) async fn yield_from<G, O: Send + 'static>(&self, mut generator: G) -> KernelResult<O>
+    pub(crate) async fn yield_from<G, O: Send + 'static>(&self, mut generator: G) -> Result<O>
     where
         G: BoundGenerator<Item = Y, Output = O> + Unpin,
     {
@@ -639,7 +640,7 @@ impl<F, P: Send + 'static, Y: Send, O> BodyFn<F, P, Y, O> {
     #[internal_api]
     pub(crate) fn new(body: F) -> Self
     where
-        F: for<'channel> AsyncFnOnce(GeneratorChannel<'channel, P, Y>) -> KernelResult<O>,
+        F: for<'channel> AsyncFnOnce(GeneratorChannel<'channel, P, Y>) -> Result<O>,
     {
         Self {
             body,
@@ -671,9 +672,9 @@ impl<F, P: Send + 'static, Y: Send, O> BodyFn<F, P, Y, O> {
         self,
         channel: impl Deref<Target = Channel<P>> + Send,
         yields: Arc<YieldQueue<Y>>,
-    ) -> impl Future<Output = KernelResult<O>>
+    ) -> impl Future<Output = Result<O>>
     where
-        F: for<'channel> AsyncFnOnce(GeneratorChannel<'channel, P, Y>) -> KernelResult<O>,
+        F: for<'channel> AsyncFnOnce(GeneratorChannel<'channel, P, Y>) -> Result<O>,
     {
         let future = async move {
             let channel = GeneratorChannel::new(&channel, yields);

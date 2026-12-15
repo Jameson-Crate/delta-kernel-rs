@@ -11,7 +11,7 @@ use crate::coroutine::kernel::{Channel, Workflow, run_workflow_with_engine, work
 use crate::engine::CancellableEngine;
 use crate::expressions::ColumnName;
 use crate::log_segment::DomainMetadataMap;
-use crate::{CancellationTokenRef, Engine, KernelResult};
+use crate::{CancellationTokenRef, Engine, Result};
 
 /// Reads snapshot metadata that may require storage access.
 ///
@@ -29,12 +29,12 @@ use crate::{CancellationTokenRef, Engine, KernelResult};
 /// The reader borrows its snapshot and retains no engine.
 ///
 /// ```no_run
-/// # use delta_kernel::{CancellationTokenRef, Engine, KernelResult, Snapshot};
+/// # use delta_kernel::{CancellationTokenRef, Engine, Result, Snapshot};
 /// # fn read_metadata(
 /// #     snapshot: &Snapshot,
 /// #     engine: &dyn Engine,
 /// #     token: CancellationTokenRef,
-/// # ) -> KernelResult<()> {
+/// # ) -> Result<()> {
 /// // Read synchronously with the engine's normal behavior.
 /// let domain = snapshot.reader().get_domain_metadata("my-domain", engine)?;
 /// // Share an operation's cancellation scope across related metadata reads.
@@ -70,7 +70,7 @@ impl<'a> SnapshotReader<'a> {
         &self,
         application_id: &str,
         engine: &dyn Engine,
-    ) -> KernelResult<Option<i64>> {
+    ) -> Result<Option<i64>> {
         self.snapshot.get_app_id_version(application_id, engine)
     }
 
@@ -80,7 +80,7 @@ impl<'a> SnapshotReader<'a> {
         application_id: &str,
         engine: &dyn Engine,
         cancellation_token: Option<CancellationTokenRef>,
-    ) -> KernelResult<Option<i64>> {
+    ) -> Result<Option<i64>> {
         if let Some(token) = cancellation_token {
             self.get_app_id_version(application_id, &CancellableEngine::new(engine, token))
         } else {
@@ -107,11 +107,7 @@ impl<'a> SnapshotReader<'a> {
     /// `delta.*` domains, read failures, or cancellation.
     ///
     /// Use [`Self::get_domain_metadata_with_cancellation`] to add a per-call cancellation token.
-    pub fn get_domain_metadata(
-        &self,
-        domain: &str,
-        engine: &dyn Engine,
-    ) -> KernelResult<Option<String>> {
+    pub fn get_domain_metadata(&self, domain: &str, engine: &dyn Engine) -> Result<Option<String>> {
         self.snapshot.get_domain_metadata(domain, engine)
     }
 
@@ -121,7 +117,7 @@ impl<'a> SnapshotReader<'a> {
         domain: &str,
         engine: &dyn Engine,
         cancellation_token: Option<CancellationTokenRef>,
-    ) -> KernelResult<Option<String>> {
+    ) -> Result<Option<String>> {
         if let Some(token) = cancellation_token {
             self.get_domain_metadata(domain, &CancellableEngine::new(engine, token))
         } else {
@@ -150,10 +146,7 @@ impl<'a> SnapshotReader<'a> {
     ///
     /// Use [`Self::get_row_tracking_high_water_mark_with_cancellation`] to add a per-call
     /// cancellation token.
-    pub fn get_row_tracking_high_water_mark(
-        &self,
-        engine: &dyn Engine,
-    ) -> KernelResult<Option<i64>> {
+    pub fn get_row_tracking_high_water_mark(&self, engine: &dyn Engine) -> Result<Option<i64>> {
         self.snapshot.get_row_tracking_high_water_mark(engine)
     }
 
@@ -162,7 +155,7 @@ impl<'a> SnapshotReader<'a> {
         &self,
         engine: &dyn Engine,
         cancellation_token: Option<CancellationTokenRef>,
-    ) -> KernelResult<Option<i64>> {
+    ) -> Result<Option<i64>> {
         if let Some(token) = cancellation_token {
             self.get_row_tracking_high_water_mark(&CancellableEngine::new(engine, token))
         } else {
@@ -187,7 +180,7 @@ impl<'a> SnapshotReader<'a> {
     pub(crate) async fn get_row_tracking_high_water_mark_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<i64>> {
+    ) -> Result<Option<i64>> {
         self.snapshot
             .get_row_tracking_high_water_mark_with_channel(channel)
             .await
@@ -200,7 +193,7 @@ impl<'a> SnapshotReader<'a> {
     /// commit, invalid ICT configuration, read, or cancellation errors.
     ///
     /// Use [`Self::get_timestamp_with_cancellation`] to add a per-call cancellation token.
-    pub fn get_timestamp(&self, engine: &dyn Engine) -> KernelResult<i64> {
+    pub fn get_timestamp(&self, engine: &dyn Engine) -> Result<i64> {
         run_workflow_with_engine!(engine, |channel| self.get_timestamp_with_channel(channel))
     }
 
@@ -209,7 +202,7 @@ impl<'a> SnapshotReader<'a> {
         &self,
         engine: &dyn Engine,
         cancellation_token: Option<CancellationTokenRef>,
-    ) -> KernelResult<i64> {
+    ) -> Result<i64> {
         if let Some(token) = cancellation_token {
             self.get_timestamp(&CancellableEngine::new(engine, token))
         } else {
@@ -229,7 +222,7 @@ impl<'a> SnapshotReader<'a> {
     ///
     /// Cancellation is the connector's.
     #[internal_api]
-    pub(crate) async fn get_timestamp_with_channel(&self, channel: &Channel) -> KernelResult<i64> {
+    pub(crate) async fn get_timestamp_with_channel(&self, channel: &Channel) -> Result<i64> {
         self.snapshot.get_timestamp_with_channel(channel).await
     }
 
@@ -244,7 +237,7 @@ impl<'a> SnapshotReader<'a> {
     pub(crate) fn get_clustering_column_infos(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<Option<Vec<ClusteringColumnInfo>>> {
+    ) -> Result<Option<Vec<ClusteringColumnInfo>>> {
         self.snapshot.get_clustering_column_infos(engine)
     }
 
@@ -271,7 +264,7 @@ impl<'a> SnapshotReader<'a> {
     pub(crate) fn get_physical_clustering_columns(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<Option<Vec<ColumnName>>> {
+    ) -> Result<Option<Vec<ColumnName>>> {
         self.snapshot.get_physical_clustering_columns(engine)
     }
 
@@ -282,7 +275,7 @@ impl<'a> SnapshotReader<'a> {
     pub(crate) async fn get_physical_clustering_columns_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<Vec<ColumnName>>> {
+    ) -> Result<Option<Vec<ColumnName>>> {
         self.snapshot
             .get_physical_clustering_columns_with_channel(channel)
             .await
@@ -304,7 +297,7 @@ impl<'a> SnapshotReader<'a> {
         &self,
         engine: &dyn Engine,
         domains: Option<&HashSet<&str>>,
-    ) -> KernelResult<DomainMetadataMap> {
+    ) -> Result<DomainMetadataMap> {
         self.snapshot.get_domain_metadatas_internal(engine, domains)
     }
 
@@ -317,7 +310,7 @@ impl<'a> SnapshotReader<'a> {
         &self,
         channel: &Channel,
         domains: Option<&HashSet<&str>>,
-    ) -> KernelResult<DomainMetadataMap> {
+    ) -> Result<DomainMetadataMap> {
         self.snapshot
             .get_domain_metadatas_internal_with_channel(channel, domains)
             .await
@@ -333,7 +326,7 @@ impl<'a> SnapshotReader<'a> {
         &self,
         domain: &str,
         engine: &dyn Engine,
-    ) -> KernelResult<Option<String>> {
+    ) -> Result<Option<String>> {
         self.snapshot.get_domain_metadata_internal(domain, engine)
     }
 
@@ -347,7 +340,7 @@ impl<'a> SnapshotReader<'a> {
         &self,
         domain: &str,
         channel: &Channel,
-    ) -> KernelResult<Option<String>> {
+    ) -> Result<Option<String>> {
         self.snapshot
             .get_domain_metadata_internal_with_channel(domain, channel)
             .await
@@ -361,7 +354,7 @@ impl<'a> SnapshotReader<'a> {
     pub(crate) fn get_all_domain_metadata(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<Vec<DomainMetadata>> {
+    ) -> Result<Vec<DomainMetadata>> {
         self.snapshot.get_all_domain_metadata(engine)
     }
 
@@ -385,7 +378,7 @@ impl<'a> SnapshotReader<'a> {
     pub(crate) async fn get_all_domain_metadata_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Vec<DomainMetadata>> {
+    ) -> Result<Vec<DomainMetadata>> {
         self.snapshot
             .get_all_domain_metadata_with_channel(channel)
             .await
@@ -397,7 +390,7 @@ impl<'a> SnapshotReader<'a> {
     /// commit, invalid or missing ICT, read, or cancellation errors.
     #[cfg_attr(not(feature = "internal-api"), allow(dead_code))]
     #[internal_api]
-    pub(crate) fn get_in_commit_timestamp(&self, engine: &dyn Engine) -> KernelResult<Option<i64>> {
+    pub(crate) fn get_in_commit_timestamp(&self, engine: &dyn Engine) -> Result<Option<i64>> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_in_commit_timestamp_with_channel(channel)
         })
@@ -421,7 +414,7 @@ impl<'a> SnapshotReader<'a> {
     pub(crate) async fn get_in_commit_timestamp_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<i64>> {
+    ) -> Result<Option<i64>> {
         self.snapshot
             .get_in_commit_timestamp_with_channel(channel)
             .await

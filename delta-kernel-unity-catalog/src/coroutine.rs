@@ -17,7 +17,7 @@ use delta_kernel::coroutine::kernel::request::WriteJsonFile;
 use delta_kernel::coroutine::{ChannelExchange, KernelFuture, Reply, StaticCoroutine, Workflow};
 #[cfg(feature = "declarative-plans")]
 use delta_kernel::plans::RelationRef;
-use delta_kernel::{FileMeta, FileSize};
+use delta_kernel::{EngineResult, FileMeta, FileSize, Result};
 use unity_catalog_delta_client_api::{TableIdentifier, UpdateTableRequest};
 use url::Url;
 
@@ -40,18 +40,18 @@ pub enum Request {
     /// [`Request::WriteJson`](delta_kernel::coroutine::kernel::Request::WriteJson), so a
     /// connector can forward it unchanged as that kernel request. The input is a kernel coroutine,
     /// so serving it also drives the nested kernel requests that the input posts.
-    WriteJson(Box<WriteJsonFile>, Reply<FileSize>),
+    WriteJson(Box<WriteJsonFile>, Reply<Result<FileSize>>),
     /// Execute a declarative JSON-write workflow.
     ///
     /// Only declarative commits post it. Without the `declarative-plans` feature, its payload is
     /// uninhabited, so a connector's match arm compiles with or without the feature.
-    WriteDeclarative(DeclarativeWrite, Reply<FileMeta>),
+    WriteDeclarative(DeclarativeWrite, Reply<Result<FileMeta>>),
     /// Fetch metadata for one staged commit.
     ///
     /// The payload and reply match kernel's
     /// [`Request::Head`](delta_kernel::coroutine::kernel::Request::Head), so a connector can
     /// forward it unchanged as that kernel request.
-    Head(Url, Reply<FileMeta>),
+    Head(Url, Reply<EngineResult<FileMeta>>),
     /// Apply one atomic Unity Catalog table update.
     ///
     /// The connector serves it with its own Unity Catalog client and maps client errors itself.
@@ -60,7 +60,7 @@ pub enum Request {
     /// `AsyncEngineConnector`, so that connector's cancellation token doesn't cover it. To cancel
     /// a commit while this request is in flight, race your whole driver loop against your own
     /// cancellation token.
-    UpdateTable(TableIdentifier, UpdateTableRequest, Reply<()>),
+    UpdateTable(TableIdentifier, UpdateTableRequest, Reply<EngineResult<()>>),
 }
 
 /// Unity Catalog commit request channel.
@@ -77,7 +77,7 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
     ) -> impl KernelFuture<FileSize> {
         let actions = StaticCoroutine::from_generator(actions);
         let operation = WriteJsonFile::new(url.clone(), actions, overwrite);
-        self.exchange(Box::new(operation), Request::WriteJson)
+        self.exchange_result(Box::new(operation), Request::WriteJson)
     }
 
     /// Write declarative commit-action relations to a new JSON file at `path`.
@@ -88,12 +88,12 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
         path: &Url,
     ) -> impl KernelFuture<FileMeta> {
         let workflow = write_commit_json_declarative_workflow(actions, path.clone());
-        self.exchange(workflow, Request::WriteDeclarative)
+        self.exchange_result(workflow, Request::WriteDeclarative)
     }
 
     /// Fetch metadata for `location`.
     fn head(&self, location: &Url) -> impl KernelFuture<FileMeta> {
-        self.exchange(location.clone(), Request::Head)
+        self.exchange_result(location.clone(), Request::Head)
     }
 
     /// Apply one atomic table update through Unity Catalog.
@@ -102,7 +102,7 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
         target: TableIdentifier,
         request: UpdateTableRequest,
     ) -> impl KernelFuture<()> {
-        self.exchange((target, request), |(target, request), reply| {
+        self.exchange_result((target, request), |(target, request), reply| {
             Request::UpdateTable(target, request, reply)
         })
     }

@@ -9,7 +9,7 @@ use crate::coroutine::kernel::Channel;
 #[cfg(test)]
 use crate::coroutine::kernel::run_workflow_with_engine;
 use crate::table_changes::scan_file::CdfScanFile;
-use crate::{KernelError, KernelResult};
+use crate::{KernelError, Result};
 
 /// A [`CdfScanFile`] with its associated `selection_vector`. The `scan_type` is resolved to
 /// match the `_change_type` that its rows will have in the change data feed.
@@ -44,7 +44,7 @@ pub(crate) fn resolve_scan_file_dv(
     engine: &dyn Engine,
     table_root: &Url,
     scan_file: CdfScanFile,
-) -> KernelResult<impl Iterator<Item = ResolvedCdfScanFile> + use<>> {
+) -> Result<impl Iterator<Item = ResolvedCdfScanFile> + use<>> {
     run_workflow_with_engine!(engine, |channel| {
         resolve_scan_file_dv_with_channel(channel, table_root, scan_file)
     })
@@ -55,7 +55,7 @@ pub(crate) async fn resolve_scan_file_dv_with_channel(
     channel: &Channel,
     table_root: &Url,
     scan_file: CdfScanFile,
-) -> KernelResult<impl Iterator<Item = ResolvedCdfScanFile> + use<>> {
+) -> Result<impl Iterator<Item = ResolvedCdfScanFile> + use<>> {
     let add_dv = scan_file
         .dv_info
         .get_treemap_with_channel(channel, table_root)
@@ -70,12 +70,14 @@ pub(crate) async fn resolve_scan_file_dv_with_channel(
         (_, Some(_), CdfScanFileType::Remove) => {
             return Err(KernelError::generic(
                 "CdfScanFile with type remove cannot have a remove deletion vector",
-            ));
+            )
+            .into());
         }
         (_, Some(_), CdfScanFileType::Cdc) => {
             return Err(KernelError::generic(
                 "CdfScanFile with type cdc cannot have a remove deletion vector",
-            ));
+            )
+            .into());
         }
         (add_dv, Some(rm_dv), CdfScanFileType::Add) => {
             let add_dv = add_dv.unwrap_or_else(Default::default);

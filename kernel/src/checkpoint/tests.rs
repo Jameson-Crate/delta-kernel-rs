@@ -167,7 +167,7 @@ async fn test_create_checkpoint_metadata_batch() -> Result<()> {
 }
 
 #[test]
-fn test_create_last_checkpoint_data() -> KernelResult<()> {
+fn test_create_last_checkpoint_data() -> crate::Result<()> {
     let version = 10;
     let total_actions_counter = 100;
     let add_actions_counter = 75;
@@ -310,7 +310,7 @@ fn try_finalize_checkpoint(
     engine: &dyn crate::Engine,
     metadata: &FileMeta,
     data_iter: ActionReconciliationIterator,
-) -> KernelResult<()> {
+) -> crate::Result<()> {
     let state = data_iter.state();
     drop(data_iter);
     let state = Arc::into_inner(state).expect("no other Arc references");
@@ -711,7 +711,7 @@ async fn test_no_checkpoint_on_unpublished_snapshot() -> Result<()> {
 
     assert!(matches!(
         snapshot.create_checkpoint_writer(&engine).unwrap_err(),
-        crate::KernelError::UnpublishedVersion(1)
+        crate::Error::Kernel(crate::KernelError::UnpublishedVersion(1))
     ));
     Ok(())
 }

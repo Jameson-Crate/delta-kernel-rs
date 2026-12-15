@@ -18,7 +18,7 @@ use crate::expressions::{Expression, col, lit};
 use crate::scan::state::DvInfo;
 use crate::schema::{ColumnName, ColumnNamesAndTypes, DataType, SchemaRef, lazy_schema_ref};
 use crate::utils::require;
-use crate::{KernelError, KernelResult, RowVisitor};
+use crate::{KernelError, KernelResult, Result, RowVisitor};
 
 // The type of action associated with a [`CdfScanFile`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,7 +201,7 @@ pub(crate) fn scan_metadata_to_scan_file(
     scan_metadata: impl KernelResultGenerator<TableChangesScanMetadata>,
 ) -> impl KernelResultGenerator<CdfScanFile> {
     scan_metadata
-        .map(|scan_metadata| -> KernelResult<_> {
+        .map(|scan_metadata| -> Result<_> {
             let scan_metadata = scan_metadata?;
             let callback: CdfScanCallback<Vec<CdfScanFile>> =
                 |context, scan_file| context.push(scan_file);
@@ -510,7 +510,7 @@ mod tests {
         Action, LocalMockTable, MockProtocolBuilder, MockTableConfigurationBuilder,
         assert_result_error_with_message,
     };
-    use crate::{Engine as _, KernelResult};
+    use crate::{Engine as _, Result};
 
     fn row_tracking_add(
         path: &str,
@@ -574,7 +574,7 @@ mod tests {
         )
         .unwrap();
         let generator = scan_metadata_to_scan_file(scan_metadata.into_generator());
-        let mut workflow = workflow!(async move |channel| -> KernelResult<Vec<CdfScanFile>> {
+        let mut workflow = workflow!(async move |channel| -> Result<Vec<CdfScanFile>> {
             generator.bind(channel).try_collect().await
         });
         let WorkflowStep::Done(scan_files) = workflow.try_advance().unwrap() else {
@@ -686,7 +686,7 @@ mod tests {
         )
         .unwrap();
         let generator = scan_metadata_to_scan_file(scan_metadata.into_generator());
-        let mut workflow = workflow!(async move |channel| -> KernelResult<Vec<CdfScanFile>> {
+        let mut workflow = workflow!(async move |channel| -> Result<Vec<CdfScanFile>> {
             generator.bind(channel).try_collect().await
         });
         let WorkflowStep::Done(scan_files) = workflow.try_advance().unwrap() else {

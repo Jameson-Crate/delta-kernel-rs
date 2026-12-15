@@ -342,7 +342,7 @@ impl Snapshot {
     pub(crate) fn latest_checkpoint_action(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<Option<Arc<CheckpointAction>>> {
+    ) -> crate::Result<Option<Arc<CheckpointAction>>> {
         run_workflow_with_engine!(engine, |channel| {
             self.latest_checkpoint_action_with_channel(channel)
         })
@@ -352,7 +352,7 @@ impl Snapshot {
     pub(crate) async fn latest_checkpoint_action_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<Arc<CheckpointAction>>> {
+    ) -> crate::Result<Option<Arc<CheckpointAction>>> {
         if !self.has_adaptive_metadata() {
             return Ok(None);
         }
@@ -379,7 +379,7 @@ impl Snapshot {
         &self,
         channel: &Channel,
         schema: SchemaRef,
-    ) -> KernelResult<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
+    ) -> crate::Result<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
         #[cfg(feature = "adaptive-metadata-in-dev")]
         if let Some(checkpoint) = self.latest_checkpoint_action_with_channel(channel).await? {
             let result = self
@@ -413,7 +413,7 @@ impl Snapshot {
         metric_context: SnapshotLoadMetricContext,
         incremental_replay: IncrementalReplay,
         built_as_latest: bool,
-    ) -> KernelResult<Self> {
+    ) -> crate::Result<Self> {
         let PreparedSnapshot {
             table_configuration,
             crc,
@@ -452,7 +452,7 @@ impl Snapshot {
         metric_context: &SnapshotLoadMetricContext,
         incremental_replay: IncrementalReplay,
         built_as_latest: bool,
-    ) -> KernelResult<PreparedSnapshot> {
+    ) -> crate::Result<PreparedSnapshot> {
         Self::resolve_table_configuration_and_crc_with_channel(
             location,
             log_segment,
@@ -480,7 +480,7 @@ impl Snapshot {
         channel: &Channel,
         metric_context: &SnapshotLoadMetricContext,
         incremental_replay: IncrementalReplay,
-    ) -> KernelResult<PreparedSnapshot> {
+    ) -> crate::Result<PreparedSnapshot> {
         let pm_start = std::time::Instant::now();
 
         // Step 1: read the latest on-disk CRC and, if usable, advance it to the end version
@@ -518,9 +518,9 @@ impl Snapshot {
         };
 
         // Fresh snapshot creation requires both Protocol and Metadata to be present.
-        let fail = |e| {
+        let fail = |e: KernelError| {
             emit_protocol_metadata_load_failure(metric_context);
-            Err(e)
+            Err(e.into())
         };
         let (metadata, protocol) = match (metadata, protocol) {
             (Some(metadata), Some(protocol)) => (metadata, protocol),
@@ -695,7 +695,7 @@ impl Snapshot {
     /// `checkpoint` action is newer. That action stands in for the commits at or below its
     /// version, which may no longer be listed, so replay must read it instead.
     #[cfg(all(test, feature = "adaptive-metadata-in-dev"))]
-    fn tail_replay_base_crc(&self, engine: &dyn Engine) -> KernelResult<Option<&Arc<Crc>>> {
+    fn tail_replay_base_crc(&self, engine: &dyn Engine) -> crate::Result<Option<&Arc<Crc>>> {
         run_workflow_with_engine!(engine, |channel| {
             self.tail_replay_base_crc_with_channel(channel)
         })
@@ -704,7 +704,7 @@ impl Snapshot {
     async fn tail_replay_base_crc_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<&Arc<Crc>>> {
+    ) -> crate::Result<Option<&Arc<Crc>>> {
         let Some(base) = self.base_crc() else {
             return Ok(None);
         };
@@ -881,7 +881,7 @@ impl Snapshot {
         &self,
         application_id: &str,
         engine: &dyn Engine,
-    ) -> KernelResult<Option<i64>> {
+    ) -> crate::Result<Option<i64>> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_app_id_version_with_channel(application_id, channel)
         })
@@ -898,7 +898,7 @@ impl Snapshot {
         &self,
         application_id: &str,
         channel: &Channel,
-    ) -> KernelResult<Option<i64>> {
+    ) -> crate::Result<Option<i64>> {
         fn record_metric(from_cache: bool, found: bool) {
             let span = tracing::Span::current();
             span.record("from_cache", from_cache);
@@ -968,7 +968,7 @@ impl Snapshot {
     pub(crate) fn get_app_id_versions(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<SetTransactionMap> {
+    ) -> crate::Result<SetTransactionMap> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_app_id_versions_with_channel(channel)
         })
@@ -978,7 +978,7 @@ impl Snapshot {
     pub(crate) async fn get_app_id_versions_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<SetTransactionMap> {
+    ) -> crate::Result<SetTransactionMap> {
         if let Some(crc) = self.crc_at_version()
             && let SetTransactionState::Complete(map) = &crc.set_transaction_state
         {
@@ -995,7 +995,7 @@ impl Snapshot {
         &self,
         domain: &str,
         engine: &dyn Engine,
-    ) -> KernelResult<Option<String>> {
+    ) -> crate::Result<Option<String>> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_domain_metadata_with_channel(domain, channel)
         })
@@ -1005,11 +1005,12 @@ impl Snapshot {
         &self,
         domain: &str,
         channel: &Channel,
-    ) -> KernelResult<Option<String>> {
+    ) -> crate::Result<Option<String>> {
         if domain.starts_with(INTERNAL_DOMAIN_PREFIX) {
             return Err(KernelError::generic(
                 "User DomainMetadata are not allowed to use system-controlled 'delta.*' domain",
-            ));
+            )
+            .into());
         }
 
         self.get_domain_metadata_internal_with_channel(domain, channel)
@@ -1024,7 +1025,7 @@ impl Snapshot {
     ///
     /// Reads domain metadata, potentially replaying the log, and returns an error if the metadata
     /// cannot be read or its JSON configuration is malformed.
-    fn get_row_tracking_high_water_mark(&self, engine: &dyn Engine) -> KernelResult<Option<i64>> {
+    fn get_row_tracking_high_water_mark(&self, engine: &dyn Engine) -> crate::Result<Option<i64>> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_row_tracking_high_water_mark_with_channel(channel)
         })
@@ -1034,11 +1035,12 @@ impl Snapshot {
     async fn get_row_tracking_high_water_mark_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<i64>> {
-        self.get_domain_metadata_internal_with_channel(ROW_TRACKING_DOMAIN_NAME, channel)
+    ) -> crate::Result<Option<i64>> {
+        Ok(self
+            .get_domain_metadata_internal_with_channel(ROW_TRACKING_DOMAIN_NAME, channel)
             .await?
             .map(|config| parse_row_tracking_high_water_mark(&config))
-            .transpose()
+            .transpose()?)
     }
 
     /// Get per-clustering-column descriptors for this snapshot, if clustering is enabled.
@@ -1062,7 +1064,7 @@ impl Snapshot {
     fn get_clustering_column_infos(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<Option<Vec<ClusteringColumnInfo>>> {
+    ) -> crate::Result<Option<Vec<ClusteringColumnInfo>>> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_clustering_column_infos_with_channel(channel)
         })
@@ -1071,7 +1073,7 @@ impl Snapshot {
     async fn get_clustering_column_infos_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<Vec<ClusteringColumnInfo>>> {
+    ) -> crate::Result<Option<Vec<ClusteringColumnInfo>>> {
         let physical_columns = self.get_physical_clustering_columns_with_channel(channel);
         let Some(physical_columns) = physical_columns.await? else {
             return Ok(None);
@@ -1108,7 +1110,7 @@ impl Snapshot {
     fn get_physical_clustering_columns(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<Option<Vec<ColumnName>>> {
+    ) -> crate::Result<Option<Vec<ColumnName>>> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_physical_clustering_columns_with_channel(channel)
         })
@@ -1118,7 +1120,7 @@ impl Snapshot {
     async fn get_physical_clustering_columns_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<Vec<ColumnName>>> {
+    ) -> crate::Result<Option<Vec<ColumnName>>> {
         let config = self.get_clustering_domain_metadata_with_channel(channel);
         match config.await? {
             Some(config) => Ok(Some(parse_clustering_columns(&config)?)),
@@ -1134,7 +1136,7 @@ impl Snapshot {
     async fn get_clustering_domain_metadata_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<String>> {
+    ) -> crate::Result<Option<String>> {
         if !self
             .table_configuration
             .protocol()
@@ -1156,7 +1158,7 @@ impl Snapshot {
         &self,
         engine: &dyn Engine,
         domains: Option<&HashSet<&str>>,
-    ) -> KernelResult<DomainMetadataMap> {
+    ) -> crate::Result<DomainMetadataMap> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_domain_metadatas_internal_with_channel(channel, domains)
         })
@@ -1174,7 +1176,7 @@ impl Snapshot {
         &self,
         channel: &Channel,
         domains: Option<&HashSet<&str>>,
-    ) -> KernelResult<DomainMetadataMap> {
+    ) -> crate::Result<DomainMetadataMap> {
         fn record_metric(from_cache: bool, num_domains_returned: usize) {
             let span = tracing::Span::current();
             span.record("from_cache", from_cache);
@@ -1266,7 +1268,7 @@ impl Snapshot {
         &self,
         domain: &str,
         engine: &dyn Engine,
-    ) -> KernelResult<Option<String>> {
+    ) -> crate::Result<Option<String>> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_domain_metadata_internal_with_channel(domain, channel)
         })
@@ -1277,7 +1279,7 @@ impl Snapshot {
         &self,
         domain: &str,
         channel: &Channel,
-    ) -> KernelResult<Option<String>> {
+    ) -> crate::Result<Option<String>> {
         let mut map = self
             .get_domain_metadatas_internal_with_channel(channel, Some(&HashSet::from([domain])))
             .await?;
@@ -1288,7 +1290,7 @@ impl Snapshot {
     ///
     /// Internal (`delta.*`) domains are filtered out.
     #[allow(unused)]
-    fn get_all_domain_metadata(&self, engine: &dyn Engine) -> KernelResult<Vec<DomainMetadata>> {
+    fn get_all_domain_metadata(&self, engine: &dyn Engine) -> crate::Result<Vec<DomainMetadata>> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_all_domain_metadata_with_channel(channel)
         })
@@ -1298,7 +1300,7 @@ impl Snapshot {
     async fn get_all_domain_metadata_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Vec<DomainMetadata>> {
+    ) -> crate::Result<Vec<DomainMetadata>> {
         let all_metadata = self
             .get_domain_metadatas_internal_with_channel(channel, None)
             .await?;
@@ -1326,7 +1328,7 @@ impl Snapshot {
     /// - `Ok(None)` - ICT is not enabled
     /// - `Err(...)` - ICT is enabled but cannot be read, or enablement version is invalid
     #[cfg(test)]
-    fn get_in_commit_timestamp(&self, engine: &dyn Engine) -> KernelResult<Option<i64>> {
+    fn get_in_commit_timestamp(&self, engine: &dyn Engine) -> crate::Result<Option<i64>> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_in_commit_timestamp_with_channel(channel)
         })
@@ -1336,7 +1338,7 @@ impl Snapshot {
     async fn get_in_commit_timestamp_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<i64>> {
+    ) -> crate::Result<Option<i64>> {
         // Get ICT enablement info and check if we should read ICT for this version
         let enablement = self
             .table_configuration()
@@ -1358,7 +1360,8 @@ impl Snapshot {
                 "Invalid state: snapshot at version {} has ICT enablement version {} in the future",
                 self.version(),
                 enablement_version
-            )));
+            ))
+            .into());
         }
 
         // Fast path: serve ICT from CRC if available at this version.
@@ -1369,7 +1372,8 @@ impl Snapshot {
                     return Err(KernelError::generic(format!(
                         "In-Commit Timestamp not found in CRC file at version {}",
                         self.version()
-                    )));
+                    ))
+                    .into());
                 }
             }
         }
@@ -1382,7 +1386,7 @@ impl Snapshot {
                     .await?;
                 Ok(Some(ict))
             }
-            None => Err(KernelError::MissingVersion(self.version())),
+            None => Err(KernelError::MissingVersion(self.version()).into()),
         }
     }
 
@@ -1400,7 +1404,7 @@ impl Snapshot {
     pub(crate) fn last_manifest_commit(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<Option<LastManifestCommit>> {
+    ) -> crate::Result<Option<LastManifestCommit>> {
         run_workflow_with_engine!(engine, |channel| {
             self.last_manifest_commit_with_channel(channel)
         })
@@ -1411,7 +1415,7 @@ impl Snapshot {
     pub(crate) async fn last_manifest_commit_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<LastManifestCommit>> {
+    ) -> crate::Result<Option<LastManifestCommit>> {
         if !self.has_adaptive_metadata() {
             return Ok(None);
         }
@@ -1434,7 +1438,7 @@ impl Snapshot {
     async fn read_ict_and_last_manifest_commit_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<(i64, Option<LastManifestCommit>)> {
+    ) -> crate::Result<(i64, Option<LastManifestCommit>)> {
         let (in_commit_timestamp, last_manifest_commit) =
             match &self.log_segment.listed.latest_commit_file {
                 Some(commit_file_meta) => {
@@ -1442,7 +1446,7 @@ impl Snapshot {
                         .read_ict_and_last_manifest_commit_with_channel(channel)
                         .await?
                 }
-                None => return Err(KernelError::MissingVersion(self.version())),
+                None => return Err(KernelError::MissingVersion(self.version()).into()),
             };
         // A concurrent caller may win the race to fill the cell; both read the same file.
         let _ = self.last_manifest_commit.set(last_manifest_commit.clone());
@@ -1461,12 +1465,12 @@ impl Snapshot {
     ///
     /// [`get_in_commit_timestamp`]: Self::get_in_commit_timestamp
     #[cfg(test)]
-    fn get_timestamp(&self, engine: &dyn Engine) -> KernelResult<i64> {
+    fn get_timestamp(&self, engine: &dyn Engine) -> crate::Result<i64> {
         run_workflow_with_engine!(engine, |channel| self.get_timestamp_with_channel(channel))
     }
 
     #[instrument(parent = &self.span, name = "snap.get_ts", skip_all, err)]
-    async fn get_timestamp_with_channel(&self, channel: &Channel) -> KernelResult<i64> {
+    async fn get_timestamp_with_channel(&self, channel: &Channel) -> crate::Result<i64> {
         match self
             .table_configuration()
             .in_commit_timestamp_enablement()?
@@ -1477,18 +1481,18 @@ impl Snapshot {
                         let ts = commit_file_meta.location.last_modified;
                         Ok(ts)
                     }
-                    None => Err(KernelError::MissingVersion(self.version())),
+                    None => Err(KernelError::MissingVersion(self.version()).into()),
                 }
             }
             InCommitTimestampEnablement::Enabled { .. } => {
                 let ict = self.get_in_commit_timestamp_with_channel(channel);
-                ict.await?.ok_or_else(|| {
+                Ok(ict.await?.ok_or_else(|| {
                     KernelError::internal_error(format!(
                         "Invalid state: version {}, ICT is enabled \
                         but get_in_commit_timestamp returned None",
                         self.version()
                     ))
-                })
+                })?)
             }
         }
     }
@@ -1594,7 +1598,7 @@ impl Snapshot {
     pub fn create_checkpoint_writer(
         self: Arc<Self>,
         engine: &dyn Engine,
-    ) -> KernelResult<CheckpointWriter> {
+    ) -> crate::Result<CheckpointWriter> {
         run_workflow_with_engine!(engine, |channel| {
             self.create_checkpoint_writer_with_channel(channel)
         })
@@ -1608,7 +1612,7 @@ impl Snapshot {
     async fn create_checkpoint_writer_with_channel(
         self: Arc<Self>,
         channel: &Channel,
-    ) -> KernelResult<CheckpointWriter> {
+    ) -> crate::Result<CheckpointWriter> {
         CheckpointWriter::try_new_with_channel(self, channel).await
     }
 
@@ -1666,7 +1670,7 @@ impl Snapshot {
     pub fn write_checksum(
         self: &SnapshotRef,
         engine: &dyn Engine,
-    ) -> KernelResult<(ChecksumWriteResult, SnapshotRef)> {
+    ) -> crate::Result<(ChecksumWriteResult, SnapshotRef)> {
         run_workflow_with_engine!(engine, |channel| self.write_checksum_with_channel(channel))
     }
 
@@ -1682,7 +1686,7 @@ impl Snapshot {
     async fn write_checksum_with_channel(
         self: &SnapshotRef,
         channel: &Channel,
-    ) -> KernelResult<(ChecksumWriteResult, SnapshotRef)> {
+    ) -> crate::Result<(ChecksumWriteResult, SnapshotRef)> {
         let has_crc_on_disk = self
             .log_segment
             .listed
@@ -1722,7 +1726,7 @@ impl Snapshot {
                 tracing::Span::current().record("bytes_written", bytes_written);
                 Ok((ChecksumWriteResult::Written, new_snapshot))
             }
-            Err(KernelError::FileAlreadyExists(_)) => {
+            Err(err) if err.is_file_already_exists() => {
                 info!(
                     "Another writer beat us to writing CRC file at {}",
                     crc_path.location
@@ -1755,7 +1759,7 @@ impl Snapshot {
         &self,
         channel: &Channel,
         write_span: &tracing::Span,
-    ) -> KernelResult<Arc<Crc>> {
+    ) -> crate::Result<Arc<Crc>> {
         let span = tracing::Span::current();
         let record_root = |root: &str, mode: ChecksumWriteResolutionMode| {
             span.record("root", root);
@@ -1824,6 +1828,7 @@ impl Snapshot {
                     Some(operation) => format!("unsupported operation {operation:?}"),
                     None => "commits after the checkpoint are not incremental-safe".to_string(),
                 })
+                .into()
             );
             let base = log_segment
                 .build_crc_from_checkpoint_with_channel(channel)
@@ -1887,7 +1892,7 @@ impl Snapshot {
         self: &SnapshotRef,
         engine: &dyn Engine,
         spec: Option<&CheckpointSpec>,
-    ) -> KernelResult<(CheckpointWriteResult, SnapshotRef)> {
+    ) -> crate::Result<(CheckpointWriteResult, SnapshotRef)> {
         run_workflow_with_engine!(engine, |channel| {
             self.checkpoint_with_channel(channel, spec)
         })
@@ -1913,7 +1918,7 @@ impl Snapshot {
         self: &SnapshotRef,
         channel: &Channel,
         spec: Option<&CheckpointSpec>,
-    ) -> KernelResult<(CheckpointWriteResult, SnapshotRef)> {
+    ) -> crate::Result<(CheckpointWriteResult, SnapshotRef)> {
         let start = Instant::now();
         let span = tracing::Span::current();
         if self.log_segment.checkpoint_version == Some(self.log_segment.end_version) {
@@ -1941,7 +1946,7 @@ impl Snapshot {
                 if !v2_supported {
                     return Err(KernelError::checkpoint_write(
                         "CheckpointSpec::V2 requires the v2Checkpoint table feature to be supported",
-                    ));
+                    ).into());
                 }
                 if let V2CheckpointConfig::WithSidecar {
                     file_actions_per_sidecar_hint: Some(0),
@@ -1949,7 +1954,8 @@ impl Snapshot {
                 {
                     return Err(KernelError::checkpoint_write(
                         "file_actions_per_sidecar_hint must be greater than 0",
-                    ));
+                    )
+                    .into());
                 }
             }
             Some(CheckpointSpec::V1) if v2_supported => {
@@ -1957,7 +1963,7 @@ impl Snapshot {
                 // v2Checkpoint See <https://github.com/delta-io/delta-kernel-rs/issues/2454>.
                 return Err(KernelError::unsupported(
                     "Kernel does not support writing V1 checkpoints when the table supports v2Checkpoint",
-                ));
+                ).into());
             }
             _ => {}
         }
@@ -1994,7 +2000,7 @@ impl Snapshot {
 
         let info = match write_result {
             Ok(info) => info,
-            Err(KernelError::FileAlreadyExists(_)) => {
+            Err(err) if err.is_file_already_exists() => {
                 // NOTE: Per write_parquet_file's documentation, it should silently overwrite
                 // existing files, so we log a warning but still return the correct result.
                 warn!(
@@ -2080,7 +2086,7 @@ impl Snapshot {
         self: &SnapshotRef,
         engine: &dyn Engine,
         committer: &dyn Committer,
-    ) -> KernelResult<SnapshotRef> {
+    ) -> crate::Result<SnapshotRef> {
         drive_with_committer(engine, self.publish_workflow(), committer)
     }
 
@@ -2093,7 +2099,7 @@ impl Snapshot {
     async fn publish_with_channel(
         self: &SnapshotRef,
         channel: &Channel,
-    ) -> KernelResult<SnapshotRef> {
+    ) -> crate::Result<SnapshotRef> {
         let unpublished_catalog_commits = self.log_segment().get_unpublished_catalog_commits()?;
 
         let max_published_version = if unpublished_catalog_commits.is_empty() {
@@ -2110,13 +2116,14 @@ impl Snapshot {
                     "Expected ordered and contiguous unpublished catalog commits. \
                  Got: {unpublished_catalog_commits:?}"
                 ))
+                .into()
             );
 
             require!(
                 self.table_configuration().is_catalog_managed(),
                 KernelError::generic(
                     "There are catalog commits that need publishing, but the table is not catalog-managed.",
-                )
+                ).into()
             );
 
             channel.require_catalog_committer().await?;
@@ -2210,7 +2217,7 @@ mod tests {
     }
 
     impl Committer for RecordingPublishCommitter {
-        fn commit(&self, _: &dyn Engine, _: Commit) -> KernelResult<CommitResponse> {
+        fn commit(&self, _: &dyn Engine, _: Commit) -> crate::Result<CommitResponse> {
             panic!("publication must not commit a transaction")
         }
 
@@ -2218,7 +2225,7 @@ mod tests {
             true
         }
 
-        fn publish(&self, _: &dyn Engine, metadata: PublishMetadata) -> KernelResult<()> {
+        fn publish(&self, _: &dyn Engine, metadata: PublishMetadata) -> crate::Result<()> {
             self.calls.borrow_mut().push(
                 metadata
                     .commits_to_publish()
@@ -2228,7 +2235,9 @@ mod tests {
             );
             assert_eq!(metadata.publish_version(), 2);
             if self.fail_once.replace(false) {
-                return Err(KernelError::generic("injected publication failure"));
+                return Err(crate::Error::Kernel(KernelError::generic(
+                    "injected publication failure",
+                )));
             }
             Ok(())
         }
@@ -2962,8 +2971,10 @@ mod tests {
         let err = snapshot
             .get_domain_metadata("delta.domain3", &engine)
             .unwrap_err();
-        assert!(matches!(err, KernelError::Generic(msg) if
-                msg == "User DomainMetadata are not allowed to use system-controlled 'delta.*' domain"));
+        assert!(
+            matches!(err, crate::Error::Kernel(KernelError::Generic(msg)) if
+                msg == "User DomainMetadata are not allowed to use system-controlled 'delta.*' domain")
+        );
 
         // Test get_domain_metadata_internal
         assert_eq!(
@@ -3271,7 +3282,10 @@ mod tests {
         )?;
 
         let result = snapshot_no_commit.get_in_commit_timestamp(&engine);
-        assert!(matches!(result, Err(KernelError::MissingVersion(0))));
+        assert!(matches!(
+            result,
+            Err(crate::Error::Kernel(KernelError::MissingVersion(0)))
+        ));
 
         Ok(())
     }
@@ -3442,7 +3456,10 @@ mod tests {
         )?;
 
         let result = snapshot_no_commit.get_timestamp(&engine);
-        assert!(matches!(result, Err(KernelError::MissingVersion(0))));
+        assert!(matches!(
+            result,
+            Err(crate::Error::Kernel(KernelError::MissingVersion(0)))
+        ));
 
         Ok(())
     }
@@ -3480,7 +3497,7 @@ mod tests {
 
         let result = snapshot.get_timestamp(&engine);
         assert!(
-            matches!(&result, Err(KernelError::FileNotFound(_))),
+            matches!(&result, Err(e) if e.is_file_not_found()),
             "expected FileNotFound, got {result:?}"
         );
 

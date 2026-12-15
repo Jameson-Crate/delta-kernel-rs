@@ -11,7 +11,7 @@ use crate::coroutine::kernel::run_workflow_with_engine;
 use crate::coroutine::kernel::{Channel, ChannelExt as _};
 use crate::expressions::{Expression, expr, null_lit};
 use crate::schema::{DataType, SchemaRef, StructField, StructType};
-use crate::{EngineData, KernelError, KernelResult};
+use crate::{EngineData, KernelError, KernelResult, Result};
 
 /// Pads batches holding one top-level action out to a log-replay read schema, with every other
 /// top-level action null. Each source an adaptiveMetadata `checkpoint` action reads from yields
@@ -40,7 +40,7 @@ impl ActionProjector {
         action: &str,
         source: SchemaRef,
         read_schema: SchemaRef,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let source_fields = action_struct(&source, action)?;
         let fields = action_struct(&read_schema, action)?
             .fields()
@@ -82,7 +82,7 @@ impl ActionProjector {
         action: &str,
         source: SchemaRef,
         read_schema: SchemaRef,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_engine!(engine, |channel| {
             Self::try_new_with_channel(channel, action, source, read_schema)
         })
@@ -93,7 +93,7 @@ impl ActionProjector {
         &self,
         channel: &Channel,
         data: Box<dyn EngineData>,
-    ) -> KernelResult<Box<dyn EngineData>> {
+    ) -> Result<Box<dyn EngineData>> {
         channel.evaluate_expression(&self.evaluator, data).await
     }
 
@@ -102,7 +102,7 @@ impl ActionProjector {
         &self,
         engine: &dyn Engine,
         data: Box<dyn EngineData>,
-    ) -> KernelResult<Box<dyn EngineData>> {
+    ) -> Result<Box<dyn EngineData>> {
         run_workflow_with_engine!(engine, |channel| self.project_with_channel(channel, data))
     }
 }

@@ -388,7 +388,7 @@ impl ParsedLogPath<FileMeta> {
     /// Returns the inCommitTimestamp value, or an error if ICT is not found or cannot be read.
     /// Callers should handle enablement version checks before calling this method.
     #[cfg(test)]
-    pub(crate) fn read_in_commit_timestamp(&self, engine: &dyn Engine) -> KernelResult<i64> {
+    pub(crate) fn read_in_commit_timestamp(&self, engine: &dyn Engine) -> crate::Result<i64> {
         run_workflow_with_engine!(engine, |channel| {
             self.read_in_commit_timestamp_with_channel(channel)
         })
@@ -398,11 +398,11 @@ impl ParsedLogPath<FileMeta> {
     pub(crate) async fn read_in_commit_timestamp_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<i64> {
+    ) -> crate::Result<i64> {
         let actions = self
             .read_commit_info_batch_with_channel(channel, InCommitTimestampVisitor::schema())
             .await?;
-        in_commit_timestamp_from(actions.as_ref())
+        Ok(in_commit_timestamp_from(actions.as_ref())?)
     }
 
     /// Extract the In-Commit Timestamp and `commitInfo.lastManifestCommit` (adaptiveMetadata) from
@@ -417,7 +417,7 @@ impl ParsedLogPath<FileMeta> {
     pub(crate) fn read_ict_and_last_manifest_commit(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<(i64, Option<LastManifestCommit>)> {
+    ) -> crate::Result<(i64, Option<LastManifestCommit>)> {
         run_workflow_with_engine!(engine, |channel| {
             self.read_ict_and_last_manifest_commit_with_channel(channel)
         })
@@ -428,7 +428,7 @@ impl ParsedLogPath<FileMeta> {
     pub(crate) async fn read_ict_and_last_manifest_commit_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<(i64, Option<LastManifestCommit>)> {
+    ) -> crate::Result<(i64, Option<LastManifestCommit>)> {
         static SCHEMA: LazyLock<SchemaRef> = lazy_schema_ref! {
             nullable COMMIT_INFO_NAME: {
                 nullable "inCommitTimestamp": LONG,
@@ -454,17 +454,18 @@ impl ParsedLogPath<FileMeta> {
         &self,
         channel: &Channel,
         schema: SchemaRef,
-    ) -> KernelResult<Box<dyn EngineData>> {
+    ) -> crate::Result<Box<dyn EngineData>> {
         require!(
             self.is_commit(),
             KernelError::generic(format!("expected a commit file, got: {:?}", self.file_type))
+                .into()
         );
         let mut actions = channel
             .read_json_files(slice::from_ref(&self.location), schema, None)
             .await?;
         match actions.next().await? {
             Some(actions) => actions,
-            None => Err(KernelError::generic("Commit file contains no actions")),
+            None => Err(KernelError::generic("Commit file contains no actions").into()),
         }
     }
 }
@@ -998,7 +999,7 @@ pub(crate) mod tests {
         )
     )]
     fn test_read_commit_file_method_on_non_commit_file_fails(
-        #[case] read: fn(&ParsedLogPath<FileMeta>, &dyn Engine) -> KernelResult<()>,
+        #[case] read: fn(&ParsedLogPath<FileMeta>, &dyn Engine) -> crate::Result<()>,
     ) {
         let engine = SyncEngine::new();
         let table_url = url::Url::try_from("file:///tmp/test_table").unwrap();

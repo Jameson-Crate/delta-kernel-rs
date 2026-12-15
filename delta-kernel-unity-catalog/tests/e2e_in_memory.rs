@@ -10,7 +10,7 @@ use delta_kernel::path::LogPathFileType;
 use delta_kernel::schema::schema_ref;
 use delta_kernel::transaction::UpdateTableOperation;
 use delta_kernel::transaction::create_table::create_table;
-use delta_kernel::{Engine, KernelError, KernelResult, Snapshot};
+use delta_kernel::{Engine, EngineError, Error, KernelError, KernelResult, Snapshot};
 use delta_kernel_default_engine::executor::tokio::TokioMultiThreadExecutor;
 use delta_kernel_default_engine::{AsyncEngineConnector, DefaultEngine};
 use delta_kernel_unity_catalog::{
@@ -132,7 +132,7 @@ async fn run_kernel<O: Send + 'static>(
     committer: &UCCommitter<InMemoryUpdateTableClient>,
     update_table_client: &Arc<InMemoryUpdateTableClient>,
     workflow: kernel::Workflow<'_, O>,
-) -> KernelResult<O> {
+) -> delta_kernel::Result<O> {
     Ok(drive_workflow_async!(workflow, |request| match request {
         kernel::Request::Commit(commit, reply) => {
             let workflow = committer.commit_workflow(*commit);
@@ -151,7 +151,7 @@ async fn drive_catalog_workflow(
     connector: &AsyncEngineConnector,
     update_table_client: &Arc<InMemoryUpdateTableClient>,
     workflow: uc::CommitWorkflow<'_>,
-) -> KernelResult<CommitResponse> {
+) -> delta_kernel::Result<CommitResponse> {
     Ok(drive_workflow_async!(workflow, |request| {
         serve_catalog(connector, update_table_client, request).await?;
     }))
@@ -173,7 +173,7 @@ async fn serve_catalog(
             let result = update_table_client
                 .update_table(&target, request)
                 .await
-                .map_err(|e| KernelError::Generic(format!("UC update_table error: {e}")));
+                .map_err(EngineError::external);
             reply.send(result);
             Ok(())
         }
@@ -422,10 +422,10 @@ async fn test_catalog_response_rejects_duplicate_commit_versions(
         .unwrap_err();
     assert!(matches!(
         range_error,
-        KernelError::LogTailVersionsNotContiguous {
+        Error::Kernel(KernelError::LogTailVersionsNotContiguous {
             first_version: 1,
             second_version: 1,
-        }
+        })
     ));
     Ok(())
 }
@@ -455,9 +455,14 @@ async fn test_insert_without_publish_hits_limit() -> Result<(), TestError> {
         .build(&engine)?
         .commit(&engine, &committer)
         .unwrap_err();
-    assert!(
-        matches!(err, delta_kernel::KernelError::Generic(msg) if msg.contains("Max unpublished commits"))
-    );
+    let Error::Engine(error) = err else {
+        panic!("expected UC failure: {err:?}")
+    };
+    let source = std::error::Error::source(&error).unwrap();
+    assert!(matches!(
+        source.downcast_ref::<unity_catalog_delta_client_api::Error>(),
+        Some(unity_catalog_delta_client_api::Error::MaxUnpublishedCommitsExceeded(_))
+    ));
     Ok(())
 }
 
@@ -667,7 +672,7 @@ async fn test_publish_retries_after_partial_copy_failure() -> Result<(), TestErr
     let error = snapshot
         .publish(engine.as_ref(), &uc_committer(&update_table_client))
         .unwrap_err();
-    assert!(matches!(error, KernelError::FileNotFound(_)));
+    assert!(error.is_file_not_found());
 
     // THEN: commit 1's published file exists, but commit 2's does not.
     let log_dir = tmp_dir.path().join("_delta_log");
@@ -703,7 +708,7 @@ async fn test_cannot_checkpoint_unpublished_snapshot() -> Result<(), TestError> 
     let err = snapshot.checkpoint(&engine, None).unwrap_err();
     assert!(matches!(
         err,
-        delta_kernel::KernelError::UnpublishedVersion(1)
+        Error::Kernel(KernelError::UnpublishedVersion(1))
     ));
     Ok(())
 }

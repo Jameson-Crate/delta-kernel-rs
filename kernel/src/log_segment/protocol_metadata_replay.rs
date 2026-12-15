@@ -55,8 +55,8 @@ use crate::schema::{
     column_name, schema_ref,
 };
 #[cfg(test)]
-use crate::{Engine, KernelResultIterator};
-use crate::{EngineData, KernelError, KernelResult, Version, version_as_i64};
+use crate::{Engine, ResultIterator};
+use crate::{EngineData, KernelError, KernelResult, Result, Version, version_as_i64};
 
 impl LogSegment {
     #[cfg(all(
@@ -67,7 +67,7 @@ impl LogSegment {
         &self,
         engine: &dyn Engine,
         crc: Option<&Arc<Crc>>,
-    ) -> KernelResult<PmResolution> {
+    ) -> Result<PmResolution> {
         run_workflow_with_engine!(engine, |channel| {
             self.read_protocol_metadata_opt_with_channel(channel, crc)
         })
@@ -87,7 +87,7 @@ impl LogSegment {
         &self,
         channel: &Channel,
         crc: Option<&Arc<Crc>>,
-    ) -> KernelResult<PmResolution> {
+    ) -> Result<PmResolution> {
         // Case 1: If CRC at target version, use it directly and exit early.
         if let Some(crc) = crc.filter(|c| c.version == self.end_version) {
             info!("P&M from CRC at target version {}", self.end_version);
@@ -154,7 +154,7 @@ impl LogSegment {
 
     /// Replays the log segment for the latest Protocol and Metadata, each with its version, in one
     /// pass over the segment.
-    async fn replay_for_pm_with_channel(&self, channel: &Channel) -> KernelResult<PmCandidate> {
+    async fn replay_for_pm_with_channel(&self, channel: &Channel) -> Result<PmCandidate> {
         #[cfg(feature = "declarative-plans")]
         if channel.has_plan_executor().await? {
             // P&M need no checkpoint action here: a commit that changes them also writes them as
@@ -180,7 +180,7 @@ impl LogSegment {
     async fn replay_for_pm_with_unbounded_segment_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<PmCandidate> {
+    ) -> Result<PmCandidate> {
         #[cfg(all(feature = "adaptive-metadata-in-dev", feature = "declarative-plans"))]
         let has_plan_executor = channel.has_plan_executor().await?;
         #[cfg(all(feature = "adaptive-metadata-in-dev", feature = "declarative-plans"))]
@@ -212,7 +212,7 @@ impl LogSegment {
                     || resolved.protocol.is_none()
                     || resolved.metadata.is_none())
             {
-                return resolved.require_pointed_checkpoint();
+                return Ok(resolved.require_pointed_checkpoint()?);
             }
             return Ok(resolved);
         }
@@ -315,7 +315,7 @@ impl LogSegment {
         &self,
         channel: &Channel,
         #[cfg(feature = "adaptive-metadata-in-dev")] segment: PmPlanSegment,
-    ) -> KernelResult<PmCandidate> {
+    ) -> Result<PmCandidate> {
         let plan = self.build_pm_plan(
             #[cfg(feature = "adaptive-metadata-in-dev")]
             segment,
@@ -350,7 +350,7 @@ impl LogSegment {
     fn read_pm_batches(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<impl KernelResultIterator<VersionedBatch> + use<>> {
+    ) -> Result<impl ResultIterator<VersionedBatch> + use<>> {
         iterate_prepared_result_coroutine_with_engine!(engine, |channel| {
             self.read_pm_batches_generator(channel)
         })
@@ -359,7 +359,7 @@ impl LogSegment {
     async fn read_pm_batches_generator(
         &self,
         channel: &Channel,
-    ) -> KernelResult<impl KernelResultGenerator<VersionedBatch> + 'static + use<>> {
+    ) -> Result<impl KernelResultGenerator<VersionedBatch> + 'static + use<>> {
         let (commit_schema, checkpoint_schema) = pm_replay_schemas();
         // Commit schema only: `_file` in the checkpoint schema would break its skipping predicate.
         let file_column =
@@ -744,8 +744,8 @@ struct VersionedBatch {
 
 /// The newest Protocol and Metadata across `batches`.
 async fn resolve_pm_batches(
-    mut batches: impl BoundGenerator<Item = KernelResult<VersionedBatch>, Output = ()> + Unpin,
-) -> KernelResult<PmCandidate> {
+    mut batches: impl BoundGenerator<Item = Result<VersionedBatch>, Output = ()> + Unpin,
+) -> Result<PmCandidate> {
     let mut resolved = PmCandidate::default();
     while let Some(batch) = batches.next().await? {
         let batch = batch?;

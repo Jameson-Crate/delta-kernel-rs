@@ -29,7 +29,10 @@ use crate::coroutine::{BoundGenerator, Generator, GeneratorExt as _, PageGenerat
 use crate::last_checkpoint_hint::LastCheckpointHint;
 use crate::path::LogPathFileType::*;
 use crate::path::{CheckpointInstance, LogPathFileType, ParsedLogPath};
-use crate::{FileMeta, KernelError, KernelResult, KernelResultIterator, StorageHandler, Version};
+use crate::{
+    FileMeta, KernelError, KernelResult, KernelResultIterator, Result, ResultIterator,
+    StorageHandler, Version,
+};
 
 #[cfg(test)]
 mod tests;
@@ -74,14 +77,16 @@ pub(crate) async fn list_delta_log_generator<'a>(
     log_root: &'a Url,
     start_version: Version,
     end_version: Version,
-) -> KernelResult<
-    impl Generator<Request, Item = KernelResult<ParsedLogPath>, Output = ()> + 'a + use<'a>,
-> {
-    let low = log_root.join(&format!("{start_version:020}"))?;
+) -> Result<impl Generator<Request, Item = Result<ParsedLogPath>, Output = ()> + 'a + use<'a>> {
+    let low = log_root
+        .join(&format!("{start_version:020}"))
+        .map_err(crate::KernelError::from)?;
     let high = delta_log_listing_end(log_root, end_version)?;
     let bounds = ListingBounds { low, high };
     let cursor = channel.prepare_paged(ForwardListing::new(bounds)).await?;
-    let parse_page = |page: Vec<KernelResult<FileMeta>>| parse_delta_log_listing(page.into_iter());
+    let parse_page = |page: Vec<crate::EngineResult<FileMeta>>| {
+        parse_delta_log_listing(page.into_iter().map(|item| item.map_err(Into::into)))
+    };
     Ok(PageGenerator::Next(cursor).map(parse_page).flatten())
 }
 
@@ -97,7 +102,7 @@ pub(crate) fn list_delta_log_from_storage<'a>(
     log_root: &'a Url,
     start_version: Version,
     end_version: Version,
-) -> KernelResult<impl KernelResultIterator<ParsedLogPath> + 'a> {
+) -> Result<impl ResultIterator<ParsedLogPath> + 'a> {
     iterate_prepared_result_coroutine_with_storage(
         storage,
         workflow!(async move |channel| {
@@ -108,8 +113,8 @@ pub(crate) fn list_delta_log_from_storage<'a>(
 
 /// Parse and filter one ascending Delta log listing.
 fn parse_delta_log_listing(
-    files: impl Iterator<Item = KernelResult<FileMeta>>,
-) -> impl Iterator<Item = KernelResult<ParsedLogPath>> {
+    files: impl Iterator<Item = Result<FileMeta>>,
+) -> impl Iterator<Item = Result<ParsedLogPath>> {
     files
         .map_ok(ParsedLogPath::new)
         // NOTE: this filters out .crc files etc which start with "." - some engines
@@ -558,12 +563,12 @@ impl LogSegmentFiles {
     /// Async counterpart of [`Self::build_log_segment_files`] for a channel-bound listing
     /// generator.
     pub(crate) async fn build_log_segment_files_with_channel(
-        mut fs_files: impl BoundGenerator<Item = KernelResult<ParsedLogPath>, Output = ()> + Unpin,
+        mut fs_files: impl BoundGenerator<Item = Result<ParsedLogPath>, Output = ()> + Unpin,
         log_tail: Vec<ParsedLogPath>,
         start_version: Version,
         end_version: Option<Version>,
         checkpoint_handling: CheckpointHandling,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let log_tail_start_version = log_tail.first().map(|f| f.version);
         let end = end_version.unwrap_or(Version::MAX);
 
@@ -639,7 +644,7 @@ impl LogSegmentFiles {
         log_tail: Vec<ParsedLogPath>,
         start_version: Option<Version>,
         end_version: Option<Version>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_storage!(storage, |channel| {
             Self::list_commits_with_channel(channel, log_root, log_tail, start_version, end_version)
         })
@@ -651,7 +656,7 @@ impl LogSegmentFiles {
         log_tail: Vec<ParsedLogPath>,
         start_version: Option<Version>,
         end_version: Option<Version>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         debug_assert!(
             log_tail.iter().all(|entry| entry.is_commit()),
             "log_tail should only contain commits"
@@ -719,7 +724,7 @@ impl LogSegmentFiles {
         log_tail: Vec<ParsedLogPath>,
         start_version: Option<Version>,
         end_version: Option<Version>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_storage!(storage, |channel| {
             Self::list_with_channel(channel, log_root, log_tail, start_version, end_version)
         })
@@ -732,7 +737,7 @@ impl LogSegmentFiles {
         log_tail: Vec<ParsedLogPath>,
         start_version: Option<Version>,
         end_version: Option<Version>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         Self::list_with_checkpoint_handling_with_channel(
             channel,
             log_root,
@@ -752,7 +757,7 @@ impl LogSegmentFiles {
         start_version: Option<Version>,
         end_version: Option<Version>,
         checkpoint_handling: CheckpointHandling,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_storage!(storage, |channel| {
             Self::list_with_checkpoint_handling_with_channel(
                 channel,
@@ -772,7 +777,7 @@ impl LogSegmentFiles {
         start_version: Option<Version>,
         end_version: Option<Version>,
         checkpoint_handling: CheckpointHandling,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let start = start_version.unwrap_or(0);
         let end = end_version.unwrap_or(Version::MAX);
         let fs_iter = list_delta_log_generator(channel, log_root, start, end)
@@ -803,7 +808,7 @@ impl LogSegmentFiles {
         log_root: &Url,
         log_tail: Vec<ParsedLogPath>,
         end_version: Option<Version>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_storage!(storage, |channel| {
             Self::list_with_checkpoint_hint_with_channel(
                 checkpoint_metadata,
@@ -821,7 +826,7 @@ impl LogSegmentFiles {
         log_root: &Url,
         log_tail: Vec<ParsedLogPath>,
         end_version: Option<Version>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let listed_files = Self::list_with_channel(
             channel,
             log_root,
@@ -859,7 +864,8 @@ impl LogSegmentFiles {
             //     to two different tables and replays it as a single history.
             return Err(KernelError::invalid_checkpoint(
                 "Had a _last_checkpoint hint but didn't find any checkpoints",
-            ));
+            )
+            .into());
         };
         if latest_checkpoint.version != checkpoint_metadata.version {
             info!(
@@ -907,7 +913,7 @@ impl LogSegmentFiles {
         log_root: &Url,
         log_tail: Vec<ParsedLogPath>,
         end_version: Version,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_storage!(storage, |channel| {
             Self::list_with_backward_checkpoint_scan_with_channel(
                 channel,
@@ -929,7 +935,7 @@ impl LogSegmentFiles {
         log_root: &Url,
         log_tail: Vec<ParsedLogPath>,
         end_version: Version,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         // Scan backward in 1000-version windows, collecting ALL file types, until a complete
         // checkpoint is found or the log is exhausted.
         let mut windows: Vec<Vec<ParsedLogPath>> = Vec::new();

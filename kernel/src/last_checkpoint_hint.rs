@@ -21,7 +21,7 @@ use crate::coroutine::kernel::run_workflow_with_storage;
 use crate::coroutine::kernel::{Channel, ChannelExt as _};
 use crate::path::{CheckpointInstance, ParsedLogPath};
 use crate::schema::SchemaRef;
-use crate::{FileMeta, KernelError, KernelResult, Version};
+use crate::{FileMeta, KernelResult, Version};
 
 /// Name of the _last_checkpoint file that provides metadata about the last checkpoint
 /// created for the table. This file is used as a hint for the engine to quickly locate
@@ -445,7 +445,7 @@ impl LastCheckpointHint {
     pub(crate) fn try_read(
         storage: &dyn StorageHandler,
         log_root: &Url,
-    ) -> KernelResult<Option<LastCheckpointHint>> {
+    ) -> crate::Result<Option<LastCheckpointHint>> {
         run_workflow_with_storage!(storage, |channel| {
             Self::try_read_with_channel(channel, log_root)
         })
@@ -462,7 +462,7 @@ impl LastCheckpointHint {
     pub(crate) async fn try_read_with_channel(
         channel: &Channel,
         log_root: &Url,
-    ) -> KernelResult<Option<LastCheckpointHint>> {
+    ) -> crate::Result<Option<LastCheckpointHint>> {
         let file_path = Self::path(log_root)?;
         match channel.read_small_file(file_path, None).await.transpose() {
             Some(Ok(data)) => {
@@ -486,7 +486,7 @@ impl LastCheckpointHint {
                 info!(hint = result.as_ref().map(|h| h.summary()));
                 Ok(result)
             }
-            Some(Err(KernelError::FileNotFound(_))) => {
+            Some(Err(err)) if err.is_file_not_found() => {
                 info!("_last_checkpoint file not found");
                 Ok(None)
             }
@@ -941,7 +941,7 @@ mod tests {
     /// cover.
     #[cfg(feature = "adaptive-metadata-in-dev")]
     #[test]
-    fn checkpoint_action_cross_serializes_between_log_and_hint() -> KernelResult<()> {
+    fn checkpoint_action_cross_serializes_between_log_and_hint() -> crate::Result<()> {
         use crate::actions::ContentRoot;
         use crate::engine::to_json_bytes;
         use crate::engine_data::FilteredEngineData;
@@ -1545,6 +1545,8 @@ mod tests {
             Arc::new(crate::unit_test_utils::TestCancellationToken::cancelled()),
         );
         let result = LastCheckpointHint::try_read(engine.storage_handler().as_ref(), &log_root);
-        assert!(matches!(result, Err(KernelError::Cancelled)));
+        assert!(
+            matches!(result, Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled))
+        );
     }
 }

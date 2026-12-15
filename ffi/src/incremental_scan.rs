@@ -176,7 +176,7 @@ pub unsafe extern "C" fn incremental_scan_builder_build(
 
 fn incremental_scan_builder_build_impl(
     builder: FfiIncrementalScanBuilder,
-) -> KernelResult<OptionalValue<Handle<SharedIncrementalScanStream>>> {
+) -> delta_kernel::Result<OptionalValue<Handle<SharedIncrementalScanStream>>> {
     let engine = builder.engine.engine();
     let maybe_stream = builder
         .target_snapshot
@@ -236,13 +236,11 @@ pub unsafe extern "C" fn incremental_scan_stream_next_arrow(
 #[cfg(feature = "default-engine-base")]
 fn incremental_scan_stream_next_arrow_impl(
     stream: &FfiIncrementalScanStream,
-) -> KernelResult<*mut ScanMetadataArrowResult> {
+) -> delta_kernel::Result<*mut ScanMetadataArrowResult> {
     let mut guard = lock_stream(stream)?;
     let Some(inner) = guard.as_mut() else {
         // The stream was already consumed by `into_summary` or dropped by a prior error.
-        return Err(KernelError::generic(
-            "incremental scan stream was already consumed",
-        ));
+        return Err(KernelError::generic("incremental scan stream was already consumed").into());
     };
     let result = next_arrow_batch(inner);
     // Kill the stream on any error so a later next_arrow / into_summary can't return a partial
@@ -256,7 +254,7 @@ fn incremental_scan_stream_next_arrow_impl(
 #[cfg(feature = "default-engine-base")]
 fn next_arrow_batch(
     stream: &mut IncrementalScanStream,
-) -> KernelResult<*mut ScanMetadataArrowResult> {
+) -> delta_kernel::Result<*mut ScanMetadataArrowResult> {
     let Some(filtered) = stream.next().transpose()? else {
         return Ok(std::ptr::null_mut());
     };
@@ -296,7 +294,7 @@ pub unsafe extern "C" fn incremental_scan_stream_into_summary(
 
 fn incremental_scan_stream_into_summary_impl(
     stream: &FfiIncrementalScanStream,
-) -> KernelResult<Handle<SharedIncrementalScanSummary>> {
+) -> delta_kernel::Result<Handle<SharedIncrementalScanSummary>> {
     let inner = lock_stream(stream)?
         .take()
         .ok_or_else(|| KernelError::generic("incremental scan stream was already consumed"))?;

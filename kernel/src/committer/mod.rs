@@ -43,14 +43,14 @@ use crate::coroutine::kernel::engine::EngineConnector;
 use crate::coroutine::kernel::{Coroutine, Request};
 #[cfg(feature = "declarative-plans")]
 use crate::plans::{RelationRef, ScopedPlanExecutor};
-use crate::{Engine, FilteredEngineData, KernelResult, KernelResultIterator, Version};
+use crate::{Engine, Error, FilteredEngineData, KernelResult, Result, ResultIterator, Version};
 
 /// Actions ready to be committed in Delta log order.
-pub type CommitActions = Box<dyn KernelResultIterator<FilteredEngineData>>;
+pub type CommitActions = Box<dyn ResultIterator<FilteredEngineData>>;
 
 /// Connector-driven actions ready to be committed in Delta log order.
 pub type CommitActionsGenerator =
-    Box<dyn Generator<Request, Item = KernelResult<FilteredEngineData>, Output = ()>>;
+    Box<dyn Generator<Request, Item = Result<FilteredEngineData>, Output = ()>>;
 
 /// A Delta log commit ready for a [`Committer`] to persist.
 pub struct Commit {
@@ -73,6 +73,9 @@ impl Commit {
     }
 
     /// Validates the selected committer and returns this commit's metadata and actions.
+    ///
+    /// When driving the generator directly, mark failures from polling or yielded items with
+    /// [`Error::into_input_error`] before propagating them to the transaction.
     pub fn try_into_parts(
         self,
         is_catalog_committer: bool,
@@ -89,7 +92,8 @@ impl Commit {
     ) -> KernelResult<(CommitMetadata, CommitActions)> {
         let (metadata, actions) = self.try_into_parts(is_catalog_committer)?;
         let actions = EngineConnector::new(engine)
-            .iterate_result_coroutine(Coroutine::from_generator(actions));
+            .iterate_result_coroutine(Coroutine::from_generator(actions))
+            .map(|action| action.map_err(Error::into_input_error));
         Ok((metadata, Box::new(actions)))
     }
 
@@ -116,11 +120,14 @@ impl Commit {
 pub trait Committer: Send {
     /// Commits a prepared transaction.
     ///
+    /// Propagate errors from the action stream unchanged. Report failures of the commit operation
+    /// itself as [`crate::Error::Engine`].
+    ///
     /// Implementations must ensure that actions are committed atomically and either:
     /// 1. Persisted directly to object storage as published deltas (for filesystem-based tables),
     ///    or
     /// 2. Persisted as per the managing catalog's semantics (for catalog-managed tables)
-    fn commit(&self, engine: &dyn Engine, commit: Commit) -> KernelResult<CommitResponse>;
+    fn commit(&self, engine: &dyn Engine, commit: Commit) -> Result<CommitResponse>;
 
     /// Commits `actions`, at the version in `commit_metadata`, using a declarative plan `executor`.
     ///
@@ -134,10 +141,8 @@ pub trait Committer: Send {
         _executor: &dyn ScopedPlanExecutor,
         _actions: Box<dyn Iterator<Item = RelationRef> + '_>,
         _commit_metadata: CommitMetadata,
-    ) -> KernelResult<CommitResponse> {
-        Err(KernelError::unsupported(
-            "This committer does not support declarative commits",
-        ))
+    ) -> Result<CommitResponse> {
+        Err(KernelError::unsupported("This committer does not support declarative commits").into())
     }
 
     /// Returns `true` if this committer is for a catalog-managed table, else `false`.
@@ -177,5 +182,5 @@ pub trait Committer: Send {
     /// Returns an error if the publish operation fails.
     ///
     /// [`is_catalog_committer`]: Committer::is_catalog_committer
-    fn publish(&self, engine: &dyn Engine, publish_metadata: PublishMetadata) -> KernelResult<()>;
+    fn publish(&self, engine: &dyn Engine, publish_metadata: PublishMetadata) -> Result<()>;
 }

@@ -522,7 +522,7 @@ pub(crate) mod adaptive_metadata_fixtures {
         table_root: &Url,
         version: Version,
         data: Box<dyn EngineData>,
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         write_commit_batches(engine, table_root, version, vec![data])
     }
 
@@ -534,7 +534,7 @@ pub(crate) mod adaptive_metadata_fixtures {
         table_root: &Url,
         version: Version,
         checkpoint: CheckpointAction,
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         // A `setup_table` table starts without adaptiveMetadata, and enabling it changes the
         // protocol, which must be written as a top-level action.
         let pm_actions = vec![
@@ -559,7 +559,7 @@ pub(crate) mod adaptive_metadata_fixtures {
         table_root: &Url,
         version: Version,
         checkpoint: CheckpointAction,
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         write_manifest_commit_with(engine, table_root, version, vec![], checkpoint)
     }
 
@@ -572,7 +572,7 @@ pub(crate) mod adaptive_metadata_fixtures {
         version: Version,
         manifest_version: Version,
         data: Box<dyn EngineData>,
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         let manifest_version = version_as_i64(manifest_version)?;
         let commit_info = last_manifest_commit_info(manifest_version, manifest_version);
         let commit_info = parse_json_batch(vec![commit_info.to_string()].into());
@@ -603,7 +603,7 @@ pub(crate) mod adaptive_metadata_fixtures {
         version: Version,
         top_level_actions: Vec<Box<dyn EngineData>>,
         checkpoint: CheckpointAction,
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         let commit_info =
             last_manifest_commit_info(version_as_i64(version)?, checkpoint.content_root_version());
         let batches = iter::once(parse_json_batch(vec![commit_info.to_string()].into()))
@@ -618,7 +618,7 @@ pub(crate) mod adaptive_metadata_fixtures {
         table_root: &Url,
         version: Version,
         batches: Vec<Box<dyn EngineData>>,
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         let commit_path = LogRoot::new(table_root.clone())?.new_commit_path(version)?;
         let batches = batches
             .into_iter()
@@ -1599,7 +1599,7 @@ pub(crate) fn test_deep_nested_schema_missing_leaf_cm() -> StructType {
 pub(crate) fn setup_column_mapping_txn(
     schema: SchemaRef,
     mode: ColumnMappingMode,
-) -> KernelResult<(Arc<dyn Engine>, Transaction<CreateTable>)> {
+) -> crate::Result<(Arc<dyn Engine>, Transaction<CreateTable>)> {
     let mode_str = match mode {
         ColumnMappingMode::Name => "name",
         ColumnMappingMode::Id => "id",

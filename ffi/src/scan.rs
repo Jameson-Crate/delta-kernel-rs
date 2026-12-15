@@ -10,7 +10,7 @@ use delta_kernel::scan::state::{DvInfo, ScanFile};
 use delta_kernel::scan::{PartitionValuesOptions, Scan, ScanBuilder, ScanMetadata, StatsOptions};
 use delta_kernel::schema::{MetadataKey, MetadataValue};
 use delta_kernel::snapshot::SnapshotRef;
-use delta_kernel::{Expression, ExpressionRef, KernelError, KernelResult, KernelResultIterator};
+use delta_kernel::{Expression, ExpressionRef, KernelError, KernelResult, ResultIterator};
 use delta_kernel_ffi_macros::handle_descriptor;
 use derive_more::From;
 use tracing::{debug, trace};
@@ -38,7 +38,7 @@ pub struct SharedScan;
 pub struct SharedScanMetadata;
 
 /// Boxed scan metadata iterator stored behind [`ScanMetadataIterator`]'s mutex.
-type ScanMetadataIter = Box<dyn KernelResultIterator<ScanMetadata>>;
+type ScanMetadataIter = Box<dyn ResultIterator<ScanMetadata>>;
 
 /// An opaque, exclusive handle owning a [`ScanBuilder`].
 ///
@@ -512,7 +512,7 @@ pub unsafe extern "C" fn scan_declarative_metadata_plan(
 fn scan_declarative_metadata_plan_impl(
     scan: &Scan,
     extern_engine: &dyn ExternEngine,
-) -> KernelResult<OptionalValue<crate::KernelOwnedBytes>> {
+) -> delta_kernel::Result<OptionalValue<crate::KernelOwnedBytes>> {
     let workflow = scan.declarative_metadata_scan_plan_workflow();
     let plan = crate::drive_kernel(extern_engine, workflow)?;
     Ok(plan
@@ -580,7 +580,7 @@ pub unsafe extern "C" fn scan_metadata_iter_init(
 fn scan_metadata_iter_init_impl(
     engine: &Arc<dyn ExternEngine>,
     scan: &Scan,
-) -> KernelResult<Handle<SharedScanMetadataIterator>> {
+) -> delta_kernel::Result<Handle<SharedScanMetadataIterator>> {
     let workflow = scan.scan_metadata_workflow();
     let scan_metadata =
         iterate_prepared_result_coroutine_with_engine(engine.engine().as_ref(), workflow)?;
@@ -623,7 +623,7 @@ fn scan_metadata_next_impl(
         engine_context: NullableCvoid,
         scan_metadata: Handle<SharedScanMetadata>,
     ),
-) -> KernelResult<bool> {
+) -> delta_kernel::Result<bool> {
     let mut data = data.lock_iter()?;
     if let Some(scan_metadata) = data.next().transpose()? {
         (engine_visitor)(engine_context, Arc::new(scan_metadata).into());
@@ -968,7 +968,7 @@ fn selection_vector_from_dv_impl(
     dv_info: &DvInfo,
     extern_engine: &dyn ExternEngine,
     root_url: KernelResult<Url>,
-) -> KernelResult<KernelBoolSlice> {
+) -> delta_kernel::Result<KernelBoolSlice> {
     let root_url = root_url?;
     let workflow = dv_info.get_selection_vector_workflow(&root_url);
     match crate::drive_kernel(extern_engine, workflow)? {
@@ -997,7 +997,7 @@ fn row_indexes_from_dv_impl(
     dv_info: &DvInfo,
     extern_engine: &dyn ExternEngine,
     root_url: KernelResult<Url>,
-) -> KernelResult<KernelRowIndexArray> {
+) -> delta_kernel::Result<KernelRowIndexArray> {
     let root_url = root_url?;
     let workflow = dv_info.get_row_indexes_workflow(&root_url);
     match crate::drive_kernel(extern_engine, workflow)? {
@@ -1123,7 +1123,7 @@ pub unsafe extern "C" fn scan_metadata_next_arrow(
 #[cfg(feature = "default-engine-base")]
 fn scan_metadata_next_arrow_impl(
     data: &ScanMetadataIterator,
-) -> KernelResult<*mut ScanMetadataArrowResult> {
+) -> delta_kernel::Result<*mut ScanMetadataArrowResult> {
     let mut iter = data
         .data
         .lock()

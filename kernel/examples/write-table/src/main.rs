@@ -205,7 +205,7 @@ async fn create_table(
     table_url: &Url,
     schema: &SchemaRef,
     connector: &AsyncEngineConnector,
-) -> KernelResult<()> {
+) -> delta_kernel::Result<()> {
     // Use the create_table API to create the table
     let table_path = table_url.as_str();
     let workflow = create_delta_table(

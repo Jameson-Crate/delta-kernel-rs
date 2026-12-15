@@ -15,7 +15,7 @@ use super::{
     Transaction, UpdateTable, add_files_schema_with, stats_verifier, with_row_tracking_cols,
 };
 #[cfg(test)]
-use crate::KernelResultIterator;
+use crate::ResultIterator;
 #[cfg(feature = "adaptive-metadata-in-dev")]
 use crate::actions::{BackReference, CheckpointAction};
 use crate::actions::{
@@ -61,8 +61,8 @@ use crate::struct_patch::ProjectionStructPatchBuilder;
 use crate::table_features::TableFeature;
 use crate::utils::require;
 use crate::{
-    DataType, Engine, EngineData, Expression, KernelResult, RowVisitor, Version,
-    create_row_with_channel, version_as_i64,
+    DataType, Engine, EngineData, EngineErrorCondition, Error, Expression, KernelResult, Result,
+    RowVisitor, Version, create_row_with_channel, version_as_i64,
 };
 
 mod update_table;
@@ -87,14 +87,15 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
     ///
     /// [`Request::Commit`]: crate::coroutine::kernel::Request::Commit
     pub fn commit_workflow(self) -> StaticWorkflow<CommitResult<STATE>> {
-        workflow!(|channel| self.commit_with_channel(channel))
+        // Bound the layout depth of the instrumented future in downstream crates.
+        workflow!(|channel| Box::pin(self.commit_with_channel(channel)))
     }
 
     /// Consume the transaction and commit it to the table. The result is a result of
     /// [CommitResult] with the following semantics:
     /// - Ok(CommitResult) for either success or a recoverable error (includes the failed
     ///   transaction in case of a conflict so the user can retry, etc.)
-    /// - Err(KernelError) indicates a non-retryable error (e.g. logic/validation error).
+    /// - Err(_) indicates a non-retryable error (e.g. logic/validation error).
     ///
     /// `committer` performs the atomic commit. Catalog-managed tables require a catalog committer
     /// and path-based tables a non-catalog one, such as [`FileSystemCommitter`]. A retry of a
@@ -109,7 +110,7 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
         self,
         engine: &dyn Engine,
         committer: &dyn Committer,
-    ) -> KernelResult<CommitResult<STATE>> {
+    ) -> Result<CommitResult<STATE>> {
         drive_with_committer(engine, self.commit_workflow(), committer)
     }
 
@@ -137,7 +138,7 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
         ),
         err
     )]
-    async fn commit_with_channel(self, channel: &Channel) -> KernelResult<CommitResult<STATE>> {
+    async fn commit_with_channel(self, channel: &Channel) -> Result<CommitResult<STATE>> {
         let commit_start = Instant::now();
 
         // === Pre-commit validation ===
@@ -249,7 +250,7 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
         channel: &Channel,
         actions: CommitActionsGenerator,
         commit_metadata: CommitMetadata,
-    ) -> (KernelResult<CommitResponse>, Duration) {
+    ) -> (Result<CommitResponse>, Duration) {
         let committer_start = Instant::now();
         let commit_response = channel
             .commit(Commit::from_generator(commit_metadata, actions))
@@ -261,11 +262,11 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
     /// File statistics are computed only when the committer reports success.
     fn translate_commit_result(
         self,
-        commit_response: KernelResult<CommitResponse>,
+        commit_response: Result<CommitResponse>,
         post_commit_inputs: PostCommitInputs,
         prepare_duration: Duration,
         committer_duration: Duration,
-    ) -> KernelResult<CommitResult<STATE>> {
+    ) -> Result<CommitResult<STATE>> {
         match commit_response {
             Ok(CommitResponse::Committed { file_meta }) => {
                 let PostCommitInputs {
@@ -306,12 +307,13 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
                     .record("failure_reason", CommitFailureReason::Conflict.as_ref());
                 Ok(CommitResult::Conflicted(self.into_conflicted(version)))
             }
-            // TODO: we may want to be more or less selective about what is retryable (this is tied
-            // to the idea of "what kind of Errors should write_json_file return?")
-            Err(e @ KernelError::IOError(_)) => {
+            Err(Error::Engine(e))
+                if !e.is_input_error()
+                    && matches!(e.condition(), EngineErrorCondition::Io { .. }) =>
+            {
                 tracing::Span::current()
                     .record("failure_reason", CommitFailureReason::RetryableIo.as_ref());
-                Ok(CommitResult::Retryable(self.into_retryable(e)))
+                Ok(CommitResult::Retryable(self.into_retryable(e.into())))
             }
             Err(e) => Err(e),
         }
@@ -406,7 +408,7 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
         protocol: Option<&Protocol>,
         metadata: Option<&Metadata>,
         set_transactions: Vec<SetTransaction>,
-    ) -> KernelResult<CommitBatches> {
+    ) -> Result<CommitBatches> {
         let set_transaction_actions = (!set_transactions.is_empty()).then_async(|| {
             let rows = set_transactions.into_iter().map(|txn| vec![txn.into()]);
             channel.create_many(LOG_TXN_SCHEMA.clone(), Vec::from_iter(rows))
@@ -555,8 +557,8 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
         &self,
         engine: &dyn Engine,
         commit_version: u64,
-    ) -> KernelResult<(
-        impl KernelResultIterator<Box<dyn EngineData>>,
+    ) -> Result<(
+        impl ResultIterator<Box<dyn EngineData>>,
         Option<RowTrackingDomainMetadata>,
     )> {
         let connector = EngineConnector::new(engine);
@@ -570,7 +572,7 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
         &self,
         channel: &Channel,
         commit_version: u64,
-    ) -> KernelResult<(EngineDataResultGenerator, Option<RowTrackingDomainMetadata>)> {
+    ) -> Result<(EngineDataResultGenerator, Option<RowTrackingDomainMetadata>)> {
         // Note: this does not require delta.enableRowTracking=true. "supported" is sufficient
         // for writers to assign row IDs.
         let assign_fresh_row_tracking_metadata = self
@@ -614,7 +616,7 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
         &self,
         channel: &Channel,
         commit_version: i64,
-    ) -> KernelResult<(EngineDataResultGenerator, Option<RowTrackingDomainMetadata>)> {
+    ) -> Result<(EngineDataResultGenerator, Option<RowTrackingDomainMetadata>)> {
         let row_id_high_water_mark = if self.is_create_table() {
             None
         } else {
@@ -645,7 +647,7 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
                     add_files_batch.append_columns(
                         row_tracking_schema,
                         vec![base_row_ids_array, commit_versions_array],
-                    )
+                    ).map_err(Into::into)
                 });
 
         let add_actions = build_add_actions_generator(
@@ -691,7 +693,7 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
         channel: &Channel,
         remove_files_metadata: T,
         has_dv_update_columns: bool,
-    ) -> KernelResult<impl KernelResultGenerator<FilteredEngineData> + 'static + use<STATE, T>>
+    ) -> Result<impl KernelResultGenerator<FilteredEngineData> + 'static + use<STATE, T>>
     where
         T: Iterator<Item = Arc<FilteredEngineData>> + Send + 'static,
     {
@@ -700,7 +702,8 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
         if self.is_create_table() && !self.staged_data_changes.remove_files_metadata.is_empty() {
             return Err(KernelError::internal_error(
                 "CREATE TABLE transaction cannot have remove actions",
-            ));
+            )
+            .into());
         }
 
         let target_schema = schema_with_all_fields_nullable(&LOG_REMOVE_SCHEMA);
@@ -763,6 +766,7 @@ impl<STATE: 'static> Transaction<STATE, Imperative> {
                 updated_engine_data,
                 file_metadata_batch.selection_vector().to_vec(),
             )
+            .map_err(Into::into)
         });
         Ok(result)
     }
@@ -800,9 +804,9 @@ fn build_add_actions<I, T>(
     add_files_metadata: I,
     row_tracking: bool,
     data_change: bool,
-) -> KernelResult<impl KernelResultIterator<Box<dyn EngineData>> + use<I, T>>
+) -> KernelResult<impl ResultIterator<Box<dyn EngineData>> + use<I, T>>
 where
-    I: KernelResultIterator<T> + 'static,
+    I: ResultIterator<T> + 'static,
     T: Deref<Target = dyn EngineData> + Send + 'static,
 {
     let actions = build_add_actions_generator(
@@ -1078,7 +1082,7 @@ mod tests {
         #[values(false, true)] row_tracking: bool,
         #[case] optional_columns: &[(bool, bool)],
         #[case] max_evaluators: u64,
-    ) -> KernelResult<()> {
+    ) -> Result<()> {
         let handler = Arc::new(CountingEvaluationHandler::default());
         let engine = DelegatingEngine::new(Arc::new(SyncEngine::new()))
             .with_evaluation_handler(handler.clone());
@@ -1104,7 +1108,7 @@ mod tests {
             .collect::<KernelResult<Vec<_>>>()?;
         let actions = build_add_actions(&engine, batches.into_iter().map(Ok), row_tracking, true)?;
         assert_eq!(handler.evaluators_created.get(), 0);
-        let actions = actions.collect::<KernelResult<Vec<_>>>()?;
+        let actions = actions.collect::<Result<Vec<_>>>()?;
         assert_eq!(actions.len(), optional_columns.len());
         for (action, &(tags, provider)) in actions.iter().zip(optional_columns) {
             assert_eq!(action.has_field(&column_name!("add", TAGS_NAME)), tags);
@@ -1285,8 +1289,8 @@ mod tests {
     #[rstest]
     fn create_table_add_actions_preserve_data_change(
         #[values(false, true)] data_change: bool,
-    ) -> KernelResult<()> {
-        let tempdir = tempfile::tempdir()?;
+    ) -> Result<()> {
+        let tempdir = tempfile::tempdir().map_err(KernelError::from)?;
         let engine = SyncEngine::new();
         let mut transaction = create_table(
             tempdir.path().to_string_lossy(),

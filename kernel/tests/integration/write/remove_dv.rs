@@ -148,9 +148,9 @@ async fn append_only_enforces_data_change_for_file_actions(
             } else {
                 vec![false; data.len()]
             };
-            FilteredEngineData::try_new(data, selection_vector)
+            FilteredEngineData::try_new(data, selection_vector).map_err(Into::into)
         })
-        .collect::<KernelResult<Vec<_>>>()?;
+        .collect::<delta_kernel::Result<Vec<_>>>()?;
     let mut txn = begin_transaction_with(
         snapshot,
         engine.as_ref(),
@@ -234,14 +234,14 @@ async fn append_only_enforces_data_change_for_file_actions(
 fn selected_scan_file_batch(
     snapshot: Arc<Snapshot>,
     engine: &dyn Engine,
-) -> KernelResult<FilteredEngineData> {
+) -> delta_kernel::Result<FilteredEngineData> {
     for scan_files in get_scan_files(snapshot, engine)? {
         let data = scan_files.apply_selection_vector()?;
         if !data.is_empty() {
             return Ok(FilteredEngineData::with_all_rows_selected(data));
         }
     }
-    Err(KernelError::generic("expected at least one scan file"))
+    Err(KernelError::generic("expected at least one scan file").into())
 }
 
 #[rstest]
@@ -1098,7 +1098,7 @@ async fn test_update_deletion_vectors_adds_expected_entries() -> delta_kernel::R
     let scan = snapshot.clone().scan_builder().build()?;
     let all_scan_metadata: Vec<_> = scan
         .scan_metadata(engine.as_ref())?
-        .collect::<KernelResult<Vec<_>>>()?;
+        .collect::<delta_kernel::Result<Vec<_>>>()?;
 
     // Extract scan files for DV update
     let scan_files: Vec<_> = all_scan_metadata
@@ -2942,7 +2942,7 @@ fn batch_with_invalid_row_tracking_meta(
     snapshot: Arc<Snapshot>,
     engine: &dyn Engine,
     modification: ScanFileModification,
-) -> KernelResult<(RecordBatch, RecordBatch)> {
+) -> delta_kernel::Result<(RecordBatch, RecordBatch)> {
     let scan_file = selected_scan_file_batch(snapshot, engine)?;
     assert_eq!(scan_file.data().len(), 3);
     let original = into_record_batch(scan_file.apply_selection_vector()?);
@@ -3001,7 +3001,7 @@ fn assert_row_tracking_files(
     snapshot: Arc<Snapshot>,
     engine: &dyn Engine,
     expected: &HashMap<String, AddActionRowTracking>,
-) -> KernelResult<()> {
+) -> delta_kernel::Result<()> {
     let mut actual = HashMap::new();
     for scan_files in get_scan_files(snapshot, engine)? {
         let batch = into_record_batch(scan_files.apply_selection_vector()?);

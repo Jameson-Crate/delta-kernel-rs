@@ -44,10 +44,10 @@ use delta_kernel_derive::internal_api;
 use crate::utils::PhantomType;
 use crate::{KernelError, KernelResult};
 
-/// Sendable future whose output uses Kernel's error type.
-pub trait KernelFuture<T>: Future<Output = KernelResult<T>> + Send {}
+/// Sendable future returning a fallible result, defaulting to the top-level error.
+pub trait KernelFuture<T, E = crate::Error>: Future<Output = KernelResult<T, E>> + Send {}
 
-impl<T, F> KernelFuture<T> for F where F: Future<Output = KernelResult<T>> + Send {}
+impl<T, E, F> KernelFuture<T, E> for F where F: Future<Output = KernelResult<T, E>> + Send {}
 
 /// Routes typed requests from coroutine and generator bodies to their connector driver.
 ///
@@ -105,7 +105,7 @@ impl<P: Send + 'static> Channel<P> {
         Wait {
             channel: self,
             exchange: Arc::new(Mutex::new(Exchange::new(request, |request, accepted| {
-                accepted.send(Ok(()));
+                accepted.send(());
                 request
             }))),
         }
@@ -125,14 +125,14 @@ pub(super) type Forward<'a, P> = Wait<'a, P, P, (), fn(P, Reply<()>) -> P>;
 pub struct Reply<In: Send + 'static>(Weak<dyn Complete<In>>);
 
 impl<In: Send + 'static> Reply<In> {
-    /// Deliver `result` to the suspended Kernel operation.
+    /// Deliver `payload` to the suspended Kernel operation.
     ///
-    /// The result is silently discarded if that operation has been abandoned. Otherwise its
+    /// The payload is silently discarded if that operation has been abandoned. Otherwise its
     /// executor task is notified that the operation can make progress.
-    pub fn send(mut self, result: KernelResult<In>) {
+    pub fn send(mut self, payload: In) {
         let disarm_drop = Weak::<Mutex<Exchange<(), In, (), ()>>>::new();
         if let Some(exchange) = std::mem::replace(&mut self.0, disarm_drop).upgrade() {
-            exchange.complete(result);
+            exchange.complete(Ok(payload));
         }
     }
 }
@@ -162,7 +162,7 @@ impl<In: Send + 'static> Drop for Reply<In> {
 /// }
 ///
 /// trait ChannelExt: ChannelExchange<Request> {
-///     fn length(&self, value: String) -> impl KernelFuture<usize> {
+///     fn length(&self, value: String) -> impl KernelFuture<usize, delta_kernel::KernelError> {
 ///         self.exchange(value, Request::Length)
 ///     }
 /// }
@@ -182,7 +182,25 @@ pub(crate) trait ChannelExchange<P: Send + 'static> {
         &self,
         outbound: Out,
         make_request: impl FnOnce(Out, Reply<In>) -> R + Send + 'static,
-    ) -> impl KernelFuture<In>;
+    ) -> impl KernelFuture<In, KernelError>;
+
+    /// Posts a fallible operation and propagates both transport and operation failures.
+    ///
+    /// Use [`Self::exchange`] directly when you need to handle a rejected request separately.
+    fn exchange_result<Out, In, E, R>(
+        &self,
+        outbound: Out,
+        make_request: impl FnOnce(Out, Reply<Result<In, E>>) -> R + Send + 'static,
+    ) -> impl KernelFuture<In>
+    where
+        Out: Send + 'static,
+        In: Send + 'static,
+        E: Into<crate::Error> + Send + 'static,
+        R: Into<P>,
+    {
+        let exchange = self.exchange(outbound, make_request);
+        async move { exchange.await?.map_err(Into::into) }
+    }
 }
 
 impl<P: Send + 'static> ChannelExchange<P> for Channel<P> {
@@ -190,7 +208,7 @@ impl<P: Send + 'static> ChannelExchange<P> for Channel<P> {
         &self,
         outbound: Out,
         make_request: impl FnOnce(Out, Reply<In>) -> R + Send + 'static,
-    ) -> impl KernelFuture<In> {
+    ) -> impl KernelFuture<In, KernelError> {
         let make_request = move |outbound, reply| make_request(outbound, reply).into();
         Wait {
             channel: self,
@@ -375,7 +393,7 @@ mod tests {
         let second_waker = Waker::from(Arc::clone(&second));
         let mut second_context = Context::from_waker(&second_waker);
         assert!(future.as_mut().poll(&mut second_context).is_pending());
-        reply.send(Ok(()));
+        reply.send(());
 
         assert_eq!(first.count(), 0);
         assert_eq!(second.count(), 1);
@@ -421,8 +439,8 @@ mod tests {
         };
         assert_eq!(outbound, "second");
 
-        first_reply.send(Ok(()));
-        second_reply.send(Ok(()));
+        first_reply.send(());
+        second_reply.send(());
         assert!(first.as_mut().poll(&mut noop_context()).is_ready());
         assert!(second.as_mut().poll(&mut noop_context()).is_ready());
     }
@@ -441,7 +459,7 @@ mod tests {
         };
         assert_eq!(outbound, "live");
         drop(live);
-        reply.send(Ok(()));
+        reply.send(());
         assert!(channel.pop().is_none());
     }
 }

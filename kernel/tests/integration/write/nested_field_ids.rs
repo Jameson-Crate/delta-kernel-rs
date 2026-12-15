@@ -10,7 +10,7 @@ use delta_kernel::object_store::local::LocalFileSystem;
 use delta_kernel::schema::{
     ArrayType, ColumnMetadataKey, DataType, MapType, MetadataValue, StructField, StructType, schema,
 };
-use delta_kernel::{EngineData, KernelResultIterator, ParquetHandler};
+use delta_kernel::{EngineData, ParquetHandler, ResultIterator};
 use test_utils::delta_kernel_default_engine::executor::tokio::TokioBackgroundExecutor;
 use test_utils::delta_kernel_default_engine::parquet::DefaultParquetHandler;
 use test_utils::nested_ids_json;
@@ -120,7 +120,7 @@ fn write_via_default_engine(record_batch: RecordBatch) -> std::path::PathBuf {
 
     let store = Arc::new(LocalFileSystem::new());
     let handler = DefaultParquetHandler::new(store, Arc::new(TokioBackgroundExecutor::new()));
-    let data: Box<dyn KernelResultIterator<Box<dyn EngineData>>> = Box::new(std::iter::once(Ok(
+    let data: Box<dyn ResultIterator<Box<dyn EngineData>>> = Box::new(std::iter::once(Ok(
         Box::new(ArrowEngineData::new(record_batch)) as Box<dyn EngineData>,
     )));
 

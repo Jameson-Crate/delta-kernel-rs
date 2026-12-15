@@ -15,8 +15,8 @@ use delta_kernel::snapshot::CheckpointWriteResult;
 use delta_kernel::transaction::UpdateTableOperation;
 use delta_kernel::{
     Engine, EngineData, EvaluationHandler, FileDataReadResultIterator, FileMeta, FileSize,
-    FilteredEngineData, JsonHandler, KernelError, KernelResult, KernelResultIterator,
-    ParquetFooter, ParquetHandler, Snapshot, StorageHandler,
+    FilteredEngineData, JsonHandler, KernelError, KernelResult, ParquetFooter, ParquetHandler,
+    ResultIterator, Snapshot, StorageHandler,
 };
 use futures::TryStreamExt;
 use rstest::rstest;
@@ -461,14 +461,17 @@ impl JsonHandler for ControlledJsonHandler {
     fn write_json_file(
         &self,
         path: &Url,
-        data: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
+        data: Box<dyn ResultIterator<FilteredEngineData> + '_>,
         overwrite: bool,
-    ) -> KernelResult<FileSize> {
+    ) -> delta_kernel::Result<FileSize> {
         if path.path().ends_with("/_last_checkpoint") {
             let started = Instant::now();
             std::thread::sleep(self.hint_delay);
             let result = if self.fail_hint {
-                Err(KernelError::generic("injected hint write failure"))
+                Err(delta_kernel::EngineError::from_legacy(KernelError::generic(
+                    "injected hint write failure",
+                ))
+                .into())
             } else {
                 self.inner.write_json_file(path, data, overwrite)
             };
@@ -504,16 +507,18 @@ impl ParquetHandler for ControlledParquetHandler {
     fn write_parquet_file(
         &self,
         location: Url,
-        data: FileDataReadResultIterator,
-    ) -> KernelResult<FileSize> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> delta_kernel::Result<FileSize> {
         std::thread::sleep(self.checkpoint_delay);
         match self.checkpoint_error {
-            Some(InjectedWriteError::Generic) => {
-                Err(KernelError::generic("injected checkpoint write failure"))
-            }
-            Some(InjectedWriteError::AlreadyExists) => {
-                Err(KernelError::FileAlreadyExists(location.to_string()))
-            }
+            Some(InjectedWriteError::Generic) => Err(delta_kernel::EngineError::from_legacy(
+                KernelError::generic("injected checkpoint write failure"),
+            )
+            .into()),
+            Some(InjectedWriteError::AlreadyExists) => Err(delta_kernel::EngineError::from_legacy(
+                KernelError::FileAlreadyExists(location.to_string()),
+            )
+            .into()),
             None => self.inner.write_parquet_file(location, data),
         }
     }

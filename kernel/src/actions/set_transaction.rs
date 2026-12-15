@@ -1,7 +1,7 @@
 #[cfg(test)]
 use crate::Engine;
 #[cfg(test)]
-use crate::KernelResultIterator;
+use crate::ResultIterator;
 pub(crate) use crate::actions::visitors::SetTransactionMap;
 use crate::actions::visitors::SetTransactionVisitor;
 use crate::actions::{LOG_TXN_SCHEMA, SetTransaction};
@@ -13,7 +13,7 @@ use crate::coroutine::kernel::run_workflow_with_engine;
 use crate::coroutine::kernel::{Channel, KernelResultGenerator};
 use crate::log_replay::ActionsBatch;
 use crate::log_segment::LogSegment;
-use crate::{KernelResult, RowVisitor as _, Snapshot, Version};
+use crate::{Result, RowVisitor as _, Snapshot, Version};
 
 /// Resolves the latest `txn` action per application id via log replay, where the newest action in
 /// log order wins.
@@ -33,7 +33,7 @@ impl SetTransactionScanner {
         snapshot: &Snapshot,
         application_id: &str,
         engine: &dyn Engine,
-    ) -> KernelResult<Option<SetTransaction>> {
+    ) -> Result<Option<SetTransaction>> {
         run_workflow_with_engine!(engine, |channel| {
             Self::get_one_with_channel(snapshot, application_id, channel)
         })
@@ -44,7 +44,7 @@ impl SetTransactionScanner {
         snapshot: &Snapshot,
         application_id: &str,
         channel: &Channel,
-    ) -> KernelResult<Option<SetTransaction>> {
+    ) -> Result<Option<SetTransaction>> {
         let actions = replay_for_app_ids_generator(snapshot, channel)
             .await?
             .bind(channel);
@@ -54,10 +54,7 @@ impl SetTransactionScanner {
 
     /// Scan the Delta Log for the latest `txn` action of every application id.
     #[cfg(test)]
-    pub(crate) fn get_all(
-        snapshot: &Snapshot,
-        engine: &dyn Engine,
-    ) -> KernelResult<SetTransactionMap> {
+    pub(crate) fn get_all(snapshot: &Snapshot, engine: &dyn Engine) -> Result<SetTransactionMap> {
         run_workflow_with_engine!(engine, |channel| {
             Self::get_all_with_channel(snapshot, channel)
         })
@@ -68,7 +65,7 @@ impl SetTransactionScanner {
     pub(crate) async fn get_all_with_channel(
         snapshot: &Snapshot,
         channel: &Channel,
-    ) -> KernelResult<SetTransactionMap> {
+    ) -> Result<SetTransactionMap> {
         let actions = replay_for_app_ids_generator(snapshot, channel)
             .await?
             .bind(channel);
@@ -89,7 +86,7 @@ impl SetTransactionScanner {
         base_active: &SetTransactionMap,
         base_version: Version,
         channel: &Channel,
-    ) -> KernelResult<Option<SetTransaction>> {
+    ) -> Result<Option<SetTransaction>> {
         let actions = log_segment
             .segment_after_version(base_version)
             .read_actions_generator(channel, LOG_TXN_SCHEMA.clone())
@@ -106,9 +103,9 @@ impl SetTransactionScanner {
 /// application id, stopping early once `application_id` (if given) is found.
 // TODO: we could have this track _multiple_ application ids instead of only up to one.
 async fn scan_application_transactions(
-    mut actions: impl BoundGenerator<Item = KernelResult<ActionsBatch>, Output = ()> + Unpin,
+    mut actions: impl BoundGenerator<Item = Result<ActionsBatch>, Output = ()> + Unpin,
     application_id: Option<&str>,
-) -> KernelResult<SetTransactionMap> {
+) -> Result<SetTransactionMap> {
     let mut visitor = SetTransactionVisitor::new(application_id.map(|s| s.to_owned()));
     // If a specific id is requested then we can terminate log replay early as soon as it was
     // found. If all ids are requested then we are forced to replay the entire log.
@@ -129,7 +126,7 @@ async fn scan_application_transactions(
 fn replay_for_app_ids(
     snapshot: &Snapshot,
     engine: &dyn Engine,
-) -> KernelResult<impl KernelResultIterator<ActionsBatch> + use<>> {
+) -> Result<impl ResultIterator<ActionsBatch> + use<>> {
     iterate_prepared_result_coroutine_with_engine!(engine, |channel| {
         replay_for_app_ids_generator(snapshot, channel)
     })
@@ -138,7 +135,7 @@ fn replay_for_app_ids(
 async fn replay_for_app_ids_generator(
     snapshot: &Snapshot,
     channel: &Channel,
-) -> KernelResult<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
+) -> Result<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
     snapshot
         .read_log_actions_generator(channel, LOG_TXN_SCHEMA.clone())
         .await

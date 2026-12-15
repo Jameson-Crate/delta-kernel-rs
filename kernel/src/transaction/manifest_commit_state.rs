@@ -42,7 +42,7 @@ impl ManifestCommitState {
         read_snapshot: SnapshotRef,
         version_to_write: Version,
         table_config: &TableConfiguration,
-    ) -> KernelResult<Self> {
+    ) -> crate::Result<Self> {
         run_workflow_with_engine!(engine, |channel| {
             Self::try_new_with_channel(channel, read_snapshot, version_to_write, table_config)
         })
@@ -53,12 +53,13 @@ impl ManifestCommitState {
         read_snapshot: SnapshotRef,
         version_to_write: Version,
         table_config: &TableConfiguration,
-    ) -> KernelResult<Self> {
+    ) -> crate::Result<Self> {
         require!(
             table_config.is_feature_supported(&TableFeature::AdaptiveMetadataPreview),
             KernelError::unsupported(
                 "manifest commit requires the adaptiveMetadata-preview feature"
             )
+            .into()
         );
         // TODO(#2866): tighten this check (checkpoints that spill to sidecars, log compaction, and
         // the precise "since the last manifest commit" semantics) once the manifest-commit write
@@ -74,6 +75,7 @@ impl ManifestCommitState {
                      at {snapshot_version}",
                     checkpoint.version()
                 ))
+                .into()
             );
         }
         Ok(ManifestCommitState {

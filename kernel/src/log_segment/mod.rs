@@ -57,7 +57,7 @@ use crate::schema::{
 };
 use crate::utils::require;
 use crate::{
-    Engine, FileMeta, KernelError, KernelResult, KernelResultIterator, Predicate, PredicateRef,
+    Engine, FileMeta, KernelError, KernelResult, Predicate, PredicateRef, Result, ResultIterator,
     RowVisitor, StorageHandler, Version,
 };
 
@@ -141,8 +141,7 @@ pub(crate) struct ActionsWithCheckpointInfo<A> {
 /// [`LogSegment::read_actions_with_projected_checkpoint_actions`] and
 /// [`LogSegment::read_actions_with_checkpoint_action`] return it, as their Engine forms return
 /// `Box<dyn KernelResultIterator>`, so that a caller can choose between them.
-type ActionBatchGenerator =
-    Box<dyn Generator<Request, Item = KernelResult<ActionsBatch>, Output = ()>>;
+type ActionBatchGenerator = Box<dyn Generator<Request, Item = Result<ActionsBatch>, Output = ()>>;
 
 /// A [`LogSegment`] represents a contiguous section of the log and is made of checkpoint files
 /// and commit files and guarantees the following:
@@ -563,7 +562,7 @@ impl LogSegment {
         log_tail: Vec<ParsedLogPath>,
         time_travel_version: impl Into<Option<Version>>,
         metric_context: SnapshotLoadMetricContext,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let time_travel_version = time_travel_version.into();
         run_workflow_with_storage!(storage, |channel| {
             Self::for_snapshot_with_channel(
@@ -590,7 +589,7 @@ impl LogSegment {
         log_tail: Vec<ParsedLogPath>,
         time_travel_version: impl Into<Option<Version>>,
         metric_context: SnapshotLoadMetricContext,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let time_travel_version = time_travel_version.into();
         let start = std::time::Instant::now();
         let build = async {
@@ -632,7 +631,7 @@ impl LogSegment {
         log_tail: Vec<ParsedLogPath>,
         checkpoint_hint: Option<LastCheckpointHint>,
         time_travel_version: Option<Version>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_storage!(storage, |channel| {
             Self::for_snapshot_impl_with_channel(
                 channel,
@@ -650,7 +649,7 @@ impl LogSegment {
         log_tail: Vec<ParsedLogPath>,
         checkpoint_hint: Option<LastCheckpointHint>,
         time_travel_version: Option<Version>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         // The end_version is the time_travel_version, if present
         // TODO: When max catalog version is implemented, we would use that as end_version if
         // time_travel_version is not present
@@ -698,7 +697,12 @@ impl LogSegment {
             }
         };
 
-        LogSegment::try_new(listed_files, log_root, time_travel_version, checkpoint_hint)
+        Ok(LogSegment::try_new(
+            listed_files,
+            log_root,
+            time_travel_version,
+            checkpoint_hint,
+        )?)
     }
 
     /// Constructs a [`LogSegment`] to be used for `TableChanges`. For a TableChanges between
@@ -712,7 +716,7 @@ impl LogSegment {
         log_root: Url,
         start_version: Version,
         end_version: impl Into<Option<Version>>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let end_version = end_version.into();
         // Inherit any cancellation token bound to `storage`.
         run_workflow_with_storage!(storage, |channel| {
@@ -727,7 +731,7 @@ impl LogSegment {
         log_root: Url,
         start_version: Version,
         end_version: impl Into<Option<Version>>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         Self::for_table_changes_with_log_tail_with_channel(
             channel,
             log_root,
@@ -745,14 +749,15 @@ impl LogSegment {
         start_version: Version,
         end_version: impl Into<Option<Version>>,
         log_tail: Vec<ParsedLogPath>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let end_version = end_version.into();
         if let Some(end_version) = end_version
             && start_version > end_version
         {
             return Err(KernelError::generic(
                 "Failed to build LogSegment: start_version cannot be greater than end_version",
-            ));
+            )
+            .into());
         }
 
         // TODO: compactions?
@@ -772,7 +777,12 @@ impl LogSegment {
             start_version,
             listed_files.ascending_commit_files().first(),
         )?;
-        LogSegment::try_new(listed_files, log_root, end_version, None)
+        Ok(LogSegment::try_new(
+            listed_files,
+            log_root,
+            end_version,
+            None,
+        )?)
     }
 
     #[allow(unused)]
@@ -790,7 +800,7 @@ impl LogSegment {
         end_version: Version,
         limit: Option<NonZero<usize>>,
         log_tail: Vec<ParsedLogPath>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         // Inherit any cancellation token bound to `storage`.
         run_workflow_with_storage!(storage, |channel| {
             Self::for_timestamp_conversion_with_channel(
@@ -809,7 +819,7 @@ impl LogSegment {
         end_version: Version,
         limit: Option<NonZero<usize>>,
         log_tail: Vec<ParsedLogPath>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         // Compute the version to start listing from.
         let start_from = limit
             .map(|limit| match NonZero::<Version>::try_from(limit) {
@@ -831,7 +841,7 @@ impl LogSegment {
         )
         .await?;
         if listed_commits.ascending_commit_files().is_empty() {
-            return Err(KernelError::EmptyLog);
+            return Err(KernelError::EmptyLog.into());
         }
 
         // remove gaps - return latest contiguous chunk of commits
@@ -842,7 +852,12 @@ impl LogSegment {
         }
         commits.drain(..start_idx);
 
-        LogSegment::try_new(listed_commits, log_root, Some(end_version), None)
+        Ok(LogSegment::try_new(
+            listed_commits,
+            log_root,
+            Some(end_version),
+            None,
+        )?)
     }
 
     /// Creates a new LogSegment with the given commit file added to the end.
@@ -1103,7 +1118,7 @@ impl LogSegment {
         meta_predicate: Option<PredicateRef>,
         stats_schema: Option<&StructType>,
         partition_schema: Option<&StructType>,
-    ) -> KernelResult<ActionsWithCheckpointInfo<Box<dyn KernelResultIterator<ActionsBatch>>>> {
+    ) -> Result<ActionsWithCheckpointInfo<Box<dyn ResultIterator<ActionsBatch>>>> {
         let connector = EngineConnector::new(engine);
         let workflow = workflow!(|channel| {
             self.read_actions_with_projected_checkpoint_actions_with_channel(
@@ -1134,7 +1149,7 @@ impl LogSegment {
         meta_predicate: Option<PredicateRef>,
         stats_schema: Option<&StructType>,
         partition_schema: Option<&StructType>,
-    ) -> KernelResult<ActionsWithCheckpointInfo<ActionBatchGenerator>> {
+    ) -> Result<ActionsWithCheckpointInfo<ActionBatchGenerator>> {
         // Combine the action-presence predicate with the caller's skipping predicate so readers
         // can omit checkpoint data that cannot contain a relevant action.
         let projection_predicate = checkpoint_action_projection_predicate(&checkpoint_read_schema);
@@ -1178,7 +1193,7 @@ impl LogSegment {
         commit_read_schema: SchemaRef,
         checkpoint_read_schema: SchemaRef,
         stats_schema: Option<&StructType>,
-    ) -> KernelResult<ActionsWithCheckpointInfo<Box<dyn KernelResultIterator<ActionsBatch>>>> {
+    ) -> Result<ActionsWithCheckpointInfo<Box<dyn ResultIterator<ActionsBatch>>>> {
         let connector = EngineConnector::new(engine);
         let workflow = workflow!(|channel| {
             self.read_actions_with_checkpoint_action_with_channel(
@@ -1212,7 +1227,7 @@ impl LogSegment {
         commit_read_schema: SchemaRef,
         checkpoint_read_schema: SchemaRef,
         stats_schema: Option<&StructType>,
-    ) -> KernelResult<ActionsWithCheckpointInfo<ActionBatchGenerator>> {
+    ) -> Result<ActionsWithCheckpointInfo<ActionBatchGenerator>> {
         let version = Version::try_from(checkpoint.version())
             .ok()
             .filter(|v| *v <= self.end_version)
@@ -1232,6 +1247,7 @@ impl LogSegment {
                  version {version} is not yet supported",
                 checkpoint.content_root_version()
             ))
+            .into()
         );
         // Writers stop producing checkpoint files once adaptiveMetadata is enabled, so a file at or
         // after the action's version is a standalone checkpoint.
@@ -1239,7 +1255,8 @@ impl LogSegment {
             return Err(KernelError::unsupported(format!(
                 "reading the adaptiveMetadata standalone checkpoint at version \
                  {checkpoint_file_version} is not yet supported"
-            )));
+            ))
+            .into());
         }
 
         let commits = Self::read_commit_files_with_channel(
@@ -1284,7 +1301,7 @@ impl LogSegment {
         &self,
         engine: &dyn Engine,
         action_schema: SchemaRef,
-    ) -> KernelResult<impl KernelResultIterator<ActionsBatch> + use<>> {
+    ) -> Result<impl ResultIterator<ActionsBatch> + use<>> {
         iterate_prepared_result_coroutine_with_engine!(engine, |channel| {
             self.read_actions_generator(channel, action_schema)
         })
@@ -1295,7 +1312,7 @@ impl LogSegment {
         &self,
         channel: &Channel,
         action_schema: SchemaRef,
-    ) -> KernelResult<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
+    ) -> Result<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
         let result = self.read_actions_with_projected_checkpoint_actions_with_channel(
             channel,
             action_schema.clone(),
@@ -1319,7 +1336,7 @@ impl LogSegment {
         &self,
         engine: &dyn Engine,
         pointer: &LastManifestCommit,
-    ) -> KernelResult<CheckpointAction> {
+    ) -> Result<CheckpointAction> {
         run_workflow_with_engine!(engine, |channel| {
             self.read_last_checkpoint_action_from_pointer_with_channel(channel, pointer)
         })
@@ -1330,7 +1347,7 @@ impl LogSegment {
         &self,
         channel: &Channel,
         pointer: &LastManifestCommit,
-    ) -> KernelResult<CheckpointAction> {
+    ) -> Result<CheckpointAction> {
         let commit = self.find_pointed_commit(pointer).ok_or_else(|| {
             last_manifest_commit_inconsistency(
                 pointer,
@@ -1341,7 +1358,10 @@ impl LogSegment {
         let batches = channel
             .read_json_files(files, LOG_CHECKPOINT_SCHEMA.clone(), None)
             .await?;
-        require_pointed_checkpoint_action(pointer, first_checkpoint_action(batches).await?)
+        Ok(require_pointed_checkpoint_action(
+            pointer,
+            first_checkpoint_action(batches).await?,
+        )?)
     }
 
     /// The listed commit at `pointer`'s version, or `None` when this segment does not list it.
@@ -1369,7 +1389,7 @@ impl LogSegment {
         &self,
         engine: &dyn Engine,
         schema: SchemaRef,
-    ) -> KernelResult<impl KernelResultIterator<ActionsBatch> + use<>> {
+    ) -> Result<impl ResultIterator<ActionsBatch> + use<>> {
         iterate_prepared_result_coroutine_with_engine!(engine, |channel| {
             self.read_commit_actions_generator(channel, schema)
         })
@@ -1380,7 +1400,7 @@ impl LogSegment {
         &self,
         channel: &Channel,
         schema: SchemaRef,
-    ) -> KernelResult<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
+    ) -> Result<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
         Self::read_commit_files_with_channel(channel, &self.find_commit_cover(), schema).await
     }
 
@@ -1476,7 +1496,7 @@ impl LogSegment {
         channel: &Channel,
         commit_files: &[FileMeta],
         schema: SchemaRef,
-    ) -> KernelResult<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
+    ) -> Result<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
         let actions = channel
             .prepare_json_files(commit_files, schema, None)
             .await?
@@ -1574,7 +1594,7 @@ impl LogSegment {
     fn get_file_actions_schema_and_sidecars(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<(Option<SchemaRef>, Vec<FileMeta>)> {
+    ) -> Result<(Option<SchemaRef>, Vec<FileMeta>)> {
         run_workflow_with_engine!(engine, |channel| {
             self.get_file_actions_schema_and_sidecars_with_channel(channel)
         })
@@ -1583,7 +1603,7 @@ impl LogSegment {
     async fn get_file_actions_schema_and_sidecars_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<(Option<SchemaRef>, Vec<FileMeta>)> {
+    ) -> Result<(Option<SchemaRef>, Vec<FileMeta>)> {
         // Hint schema from `_last_checkpoint` avoids footer reads when available.
         let hint_schema = self.checkpoint_hint_schema();
 
@@ -1638,7 +1658,7 @@ impl LogSegment {
     async fn read_footer_schema_with_channel(
         channel: &Channel,
         file: &FileMeta,
-    ) -> KernelResult<SchemaRef> {
+    ) -> Result<SchemaRef> {
         Ok(channel.read_parquet_footer(file).await?.schema)
     }
 
@@ -1648,7 +1668,7 @@ impl LogSegment {
         channel: &Channel,
         checkpoint: &ParsedLogPath<FileMeta>,
         hint_schema: Option<&SchemaRef>,
-    ) -> KernelResult<SchemaRef> {
+    ) -> Result<SchemaRef> {
         match hint_schema {
             Some(schema) => Ok(schema.clone()),
             None => Self::read_footer_schema_with_channel(channel, &checkpoint.location).await,
@@ -1663,7 +1683,7 @@ impl LogSegment {
         channel: &Channel,
         checkpoint: &ParsedLogPath<FileMeta>,
         checkpoint_schema: Option<&SchemaRef>,
-    ) -> KernelResult<(Option<SchemaRef>, Vec<FileMeta>)> {
+    ) -> Result<(Option<SchemaRef>, Vec<FileMeta>)> {
         let sidecar_files = self
             .extract_sidecar_refs_with_channel(channel, checkpoint)
             .await?;
@@ -1690,8 +1710,7 @@ impl LogSegment {
         meta_predicate: Option<PredicateRef>,
         stats_schema: Option<&StructType>,
         partition_schema: Option<&StructType>,
-    ) -> KernelResult<ActionsWithCheckpointInfo<impl KernelResultIterator<ActionsBatch> + use<>>>
-    {
+    ) -> Result<ActionsWithCheckpointInfo<impl ResultIterator<ActionsBatch> + use<>>> {
         let connector = EngineConnector::new(engine);
         let workflow = workflow!(|channel| {
             self.create_checkpoint_stream_with_channel(
@@ -1719,9 +1738,8 @@ impl LogSegment {
         meta_predicate: Option<PredicateRef>,
         stats_schema: Option<&StructType>,
         partition_schema: Option<&StructType>,
-    ) -> KernelResult<
-        ActionsWithCheckpointInfo<impl KernelResultGenerator<ActionsBatch> + 'static + use<>>,
-    > {
+    ) -> Result<ActionsWithCheckpointInfo<impl KernelResultGenerator<ActionsBatch> + 'static + use<>>>
+    {
         let need_file_actions = schema_contains_file_actions(&action_schema);
 
         let (file_actions_schema, sidecar_files) = if need_file_actions {
@@ -1813,7 +1831,8 @@ impl LogSegment {
                 return Err(KernelError::invalid_checkpoint(format!(
                     "Unsupported checkpoint file type: {}",
                     parsed_log_path.extension,
-                )));
+                ))
+                .into());
             }
             // This is the case when there are no checkpoints in the log segment
             // so we return an empty generator
@@ -1865,7 +1884,7 @@ impl LogSegment {
         &self,
         channel: &Channel,
         checkpoint: &ParsedLogPath,
-    ) -> KernelResult<Vec<FileMeta>> {
+    ) -> Result<Vec<FileMeta>> {
         // Read checkpoint with just the sidecar column
         let mut batches = match checkpoint.extension.as_str() {
             "json" => channel
@@ -1896,11 +1915,11 @@ impl LogSegment {
         }
 
         // Convert to FileMeta
-        visitor
+        Ok(visitor
             .sidecars
             .iter()
             .map(|sidecar| sidecar.to_filemeta(&self.log_root))
-            .try_collect()
+            .try_collect()?)
     }
 
     /// Creates a pruned LogSegment of only the commits and compactions in
@@ -2200,8 +2219,8 @@ impl LogSegment {
 /// The first checkpoint action in `batches`, or `None` when no batch carries one.
 #[cfg(feature = "adaptive-metadata-in-dev")]
 async fn first_checkpoint_action(
-    mut batches: impl BoundGenerator<Item = KernelResult<Box<dyn EngineData>>, Output = ()> + Unpin,
-) -> KernelResult<Option<CheckpointAction>> {
+    mut batches: impl BoundGenerator<Item = Result<Box<dyn EngineData>>, Output = ()> + Unpin,
+) -> Result<Option<CheckpointAction>> {
     while let Some(batch) = batches.next().await? {
         if let Some(action) = CheckpointAction::try_new_from_data(batch?.as_ref())? {
             return Ok(Some(action));

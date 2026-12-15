@@ -24,7 +24,7 @@ use crate::scan::{PartitionValuesOptions, PhysicalPredicate, StatsOptions};
 use crate::schema::{MetadataColumnSpec, SchemaRef};
 use crate::utils::FoldWithOption as _;
 use crate::{
-    Engine, EngineData, FileMeta, KernelError, KernelResult, KernelResultIterator, PredicateRef,
+    Engine, EngineData, FileMeta, KernelError, KernelResult, PredicateRef, Result, ResultIterator,
 };
 
 /// The result of building a [`TableChanges`] scan over a table. This can be used to get the change
@@ -170,7 +170,7 @@ impl TableChangesScan {
     async fn scan_metadata_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<impl KernelResultGenerator<TableChangesScanMetadata> + 'static + use<>> {
+    ) -> Result<impl KernelResultGenerator<TableChangesScanMetadata> + 'static + use<>> {
         let commits = self
             .table_changes
             .log_segment
@@ -228,7 +228,7 @@ impl TableChangesScan {
     pub fn execute(
         &self,
         engine: Arc<dyn Engine>,
-    ) -> KernelResult<impl KernelResultIterator<Box<dyn EngineData>> + use<>> {
+    ) -> Result<impl ResultIterator<Box<dyn EngineData>> + use<>> {
         let connector = EngineConnector::new(engine.as_ref());
         connector.iterate_prepared_result_coroutine(self.execute_workflow())
     }
@@ -243,7 +243,7 @@ impl TableChangesScan {
     async fn execute_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<impl KernelResultGenerator<Box<dyn EngineData>> + 'static + use<>> {
+    ) -> Result<impl KernelResultGenerator<Box<dyn EngineData>> + 'static + use<>> {
         let scan_metadata = self.scan_metadata_with_channel(channel).await?;
         let scan_files = scan_metadata_to_scan_file(scan_metadata);
 
@@ -288,7 +288,7 @@ async fn read_scan_file_with_channel(
     table_root: &Url,
     state_info: &StateInfo,
     _physical_predicate: Option<PredicateRef>,
-) -> KernelResult<impl KernelResultGenerator<Box<dyn EngineData>> + 'static + use<>> {
+) -> Result<impl KernelResultGenerator<Box<dyn EngineData>> + 'static + use<>> {
     let ResolvedCdfScanFile {
         scan_file,
         mut selection_vector,
@@ -312,7 +312,9 @@ async fn read_scan_file_with_channel(
     // Determine if the scan file was derived from a deletion vector pair
     let is_dv_resolved_pair = scan_file.remove_dv.is_some();
 
-    let location = table_root.join(&scan_file.path)?;
+    let location = table_root
+        .join(&scan_file.path)
+        .map_err(KernelError::from)?;
     let file = FileMeta {
         last_modified: 0,
         size: match scan_file.size {
@@ -381,7 +383,7 @@ async fn read_scan_file_with_channel(
             other => other,
         };
         let result = logical.fold_with(sv, |logical, sv| {
-            logical.and_then(|data| data.apply_selection_vector(sv))
+            logical.and_then(|data| data.apply_selection_vector(sv).map_err(Into::into))
         });
         selection_vector = rest;
         result

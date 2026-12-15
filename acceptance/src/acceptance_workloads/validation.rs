@@ -363,7 +363,16 @@ fn validate_expected_error(
     let matches = match actual {
         delta_kernel::Error::Delta(delta) => delta_error_matches(&expected.error_code, delta),
         delta_kernel::Error::Kernel(kernel) => expected_error_matches(expected, kernel),
-        _ => false,
+        delta_kernel::Error::Engine(engine) => match expected.error_code.as_str() {
+            "FAILED_READ_FILE.DBR_FILE_NOT_EXIST" | "FAILED_READ_FILE.NO_HINT" => {
+                actual.is_file_not_found() || source_is_not_found(engine)
+            }
+            "DELTA_TABLE_NOT_FOUND"
+            | "DELTA_MISSING_TRANSACTION_LOG"
+            | "DELTA_TRUNCATED_TRANSACTION_LOG"
+            | "DELTA_LOG_FILE_NOT_FOUND" => actual.is_file_not_found(),
+            _ => false,
+        },
     };
     if matches {
         debug!(

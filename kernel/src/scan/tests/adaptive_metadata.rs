@@ -24,7 +24,7 @@ use crate::unit_test_utils::adaptive_metadata_fixtures::{
     write_manifest_commit_keeping_pm,
 };
 use crate::unit_test_utils::{assert_result_error_with_message, string_array_to_engine_data};
-use crate::{Engine, EngineData, FileMeta, KernelResult, Snapshot, Version};
+use crate::{Engine, EngineData, FileMeta, Result, Snapshot, Version};
 
 const TABLE_ROOT: &str = "memory:///";
 
@@ -150,7 +150,7 @@ fn scan_of_partitioned_table_with_checkpoint_action_is_unsupported() {
 }
 
 /// A scan entry point that does not yet read the checkpoint action.
-type EntryPoint = fn(&Scan, Arc<dyn Engine>) -> KernelResult<()>;
+type EntryPoint = fn(&Scan, Arc<dyn Engine>) -> Result<()>;
 
 #[rstest]
 #[case::parallel(

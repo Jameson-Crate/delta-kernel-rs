@@ -17,7 +17,7 @@ use crate::{
     Engine, EngineData, EvaluationHandler, ExpressionEvaluator, FileDataReadResultIterator,
     FileMeta, FileSize, FileSlice, FilteredEngineData, JsonHandler, KernelResult,
     KernelResultIterator, ParquetFooter, ParquetHandler, ParquetMultiFileWrite, PredicateEvaluator,
-    StorageHandler,
+    Result, ResultIterator, StorageHandler,
 };
 
 /// A handler decorator that counts each dereference to its inner handler.
@@ -264,9 +264,9 @@ impl JsonHandler for CountingHandlers {
     fn write_json_file(
         &self,
         path: &Url,
-        data: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
+        data: Box<dyn ResultIterator<FilteredEngineData> + '_>,
         overwrite: bool,
-    ) -> KernelResult<FileSize> {
+    ) -> Result<FileSize> {
         self.json.write_json_file(path, data, overwrite)
     }
 }
@@ -300,16 +300,16 @@ impl ParquetHandler for CountingHandlers {
     fn write_parquet_file(
         &self,
         location: Url,
-        data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<FileSize> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<FileSize> {
         self.parquet.write_parquet_file(location, data)
     }
 
     fn write_parquet_files(
         &self,
         write: ParquetMultiFileWrite,
-        data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<Vec<(Url, FileSize)>> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<Vec<(Url, FileSize)>> {
         self.parquet.write_parquet_files(write, data)
     }
 

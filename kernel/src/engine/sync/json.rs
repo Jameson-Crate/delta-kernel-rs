@@ -13,7 +13,7 @@ use crate::arrow::json::ReaderBuilder;
 use crate::engine::arrow_data::ArrowEngineData;
 use crate::engine::arrow_utils::{build_json_reorder_indices, fixup_json_read, json_arrow_schema};
 #[cfg(test)]
-use crate::engine::arrow_utils::{parse_json as arrow_parse_json, to_json_bytes};
+use crate::engine::arrow_utils::{encode_json_write, parse_json as arrow_parse_json};
 #[cfg(test)]
 use crate::engine_data::FilteredEngineData;
 #[cfg(test)]
@@ -21,6 +21,8 @@ use crate::object_store::DynObjectStore;
 use crate::schema::SchemaRef;
 #[cfg(test)]
 use crate::{EngineData, FileDataReadResultIterator, FileMeta, FileSize, JsonHandler};
+#[cfg(test)]
+use crate::{EngineError, Result, ResultIterator};
 use crate::{KernelResult, KernelResultIterator, PredicateRef};
 
 #[cfg(test)]
@@ -73,18 +75,20 @@ impl JsonHandler for SyncJsonHandler {
     fn write_json_file(
         &self,
         path: &Url,
-        data: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
+        data: Box<dyn ResultIterator<FilteredEngineData> + '_>,
         overwrite: bool,
-    ) -> KernelResult<FileSize> {
-        let buf = to_json_bytes(data)?;
+    ) -> Result<FileSize> {
+        let buf = encode_json_write(data)?;
         let size = buf.len() as FileSize;
-        put_bytes(self.store.as_ref(), path, buf.into(), overwrite)?;
+        put_bytes(self.store.as_ref(), path, buf.into(), overwrite)
+            .map_err(EngineError::from_legacy)?;
         Ok(size)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
     use std::path::Path;
     use std::sync::Arc;
 
@@ -93,7 +97,6 @@ mod tests {
     use url::Url;
 
     use super::*;
-    use crate::KernelError;
     use crate::arrow::array::{RecordBatch, StringArray};
     use crate::arrow::datatypes::{DataType as ArrowDataType, Field, Schema as ArrowSchema};
 
@@ -160,8 +163,15 @@ mod tests {
             let json = read_json_file(&path)?;
             assert_eq!(json, vec![json!({"dog": "seb"}), json!({"dog": "tia"})]);
         } else {
-            // Verify the second write fails with FileAlreadyExists error
-            assert!(matches!(result, Err(KernelError::FileAlreadyExists(_))));
+            let error = result.unwrap_err();
+            assert!(error.is_file_already_exists());
+            assert!(matches!(
+                error
+                    .source()
+                    .unwrap()
+                    .downcast_ref::<crate::object_store::Error>(),
+                Some(crate::object_store::Error::AlreadyExists { .. })
+            ));
         }
 
         Ok(())

@@ -32,9 +32,9 @@ use delta_kernel::parquet::arrow::async_writer::ParquetObjectWriter;
 use delta_kernel::schema::{SchemaRef, StructType};
 use delta_kernel::transaction::BoundWriteContext;
 use delta_kernel::{
-    CancellationTokenRef, EngineData, FileDataReadResultIterator, FileMeta, FileSize,
-    FoldWithOption as _, KernelError, KernelResult, KernelResultIterator, ParquetFooter,
-    ParquetHandler, ParquetMultiFileWrite, PredicateRef,
+    CancellationTokenRef, EngineData, EngineError, FileDataReadResultIterator, FileMeta, FileSize,
+    FoldWithOption as _, KernelError, KernelResult, ParquetFooter, ParquetHandler,
+    ParquetMultiFileWrite, PredicateRef, Result, ResultIterator,
 };
 use futures::stream::{self, BoxStream};
 use futures::{Stream, StreamExt, TryStreamExt};
@@ -371,8 +371,8 @@ impl<E: TaskExecutor> ParquetHandler for DefaultParquetHandler<E> {
     fn write_parquet_file(
         &self,
         location: url::Url,
-        data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<FileSize> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<FileSize> {
         self.task_executor.block_on(write_parquet_file_impl(
             Arc::clone(&self.store),
             location,
@@ -383,8 +383,8 @@ impl<E: TaskExecutor> ParquetHandler for DefaultParquetHandler<E> {
     fn write_parquet_files(
         &self,
         write: ParquetMultiFileWrite,
-        data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<Vec<(url::Url, FileSize)>> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<Vec<(url::Url, FileSize)>> {
         self.task_executor.block_on(write_parquet_files_impl(
             Arc::clone(&self.store),
             write,
@@ -422,15 +422,8 @@ pub(crate) async fn read_parquet_footer_impl(
     let location = file.location;
     let metadata = if location.is_presigned() {
         let client = reqwest::Client::new();
-        let response = client
-            .get(location.as_str())
-            .send()
-            .await
-            .map_err(|e| KernelError::generic(format!("Failed to fetch presigned URL: {e}")))?;
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| KernelError::generic(format!("Failed to read response bytes: {e}")))?;
+        let response = client.get(location.as_str()).send().await?;
+        let bytes = response.bytes().await?;
         ArrowReaderMetadata::load(&bytes, reader_options())?
     } else {
         let path = Path::from_url_path(location.path())?;
@@ -445,14 +438,14 @@ pub(crate) async fn read_parquet_footer_impl(
 
 /// Yields the next engine-data batch, or `Ok(None)` when the input is exhausted.
 pub(crate) trait ParquetBatchSource {
-    async fn next_batch(&mut self) -> KernelResult<Option<Box<dyn EngineData>>>;
+    async fn next_batch(&mut self) -> Result<Option<Box<dyn EngineData>>>;
 }
 
 impl<S> ParquetBatchSource for S
 where
-    S: Stream<Item = KernelResult<Box<dyn EngineData>>> + Unpin,
+    S: Stream<Item = Result<Box<dyn EngineData>>> + Unpin,
 {
-    async fn next_batch(&mut self) -> KernelResult<Option<Box<dyn EngineData>>> {
+    async fn next_batch(&mut self) -> Result<Option<Box<dyn EngineData>>> {
         self.next().await.transpose()
     }
 }
@@ -462,11 +455,13 @@ pub(crate) async fn write_parquet_file_impl(
     store: Arc<DynObjectStore>,
     location: url::Url,
     mut batches: impl ParquetBatchSource,
-) -> KernelResult<FileSize> {
+) -> Result<FileSize> {
     let first = batches.next_batch().await?.ok_or_else(|| {
-        KernelError::generic("Cannot write parquet file with empty data iterator")
+        EngineError::from_legacy(KernelError::generic(
+            "Cannot write parquet file with empty data iterator",
+        ))
     })?;
-    let path = Path::from_url_path(location.path())?;
+    let path = Path::from_url_path(location.path()).map_err(EngineError::external)?;
     write_one_parquet_file(store, path, first, &mut batches, usize::MAX).await
 }
 
@@ -476,15 +471,15 @@ pub(crate) async fn write_parquet_files_impl(
     store: Arc<DynObjectStore>,
     write: ParquetMultiFileWrite,
     mut batches: impl ParquetBatchSource,
-) -> KernelResult<Vec<(url::Url, FileSize)>> {
+) -> Result<Vec<(url::Url, FileSize)>> {
     let preferred_rows_per_file = write
         .preferred_rows_per_file
         .map(NonZero::get)
         .unwrap_or(DEFAULT_ROWS_PER_FILE);
     let mut files = Vec::new();
     while let Some(first) = batches.next_batch().await? {
-        let location = write.new_file_url()?;
-        let path = Path::from_url_path(location.path())?;
+        let location = write.new_file_url().map_err(EngineError::from_legacy)?;
+        let path = Path::from_url_path(location.path()).map_err(EngineError::external)?;
         let size = write_one_parquet_file(
             Arc::clone(&store),
             path,
@@ -498,8 +493,8 @@ pub(crate) async fn write_parquet_files_impl(
     Ok(files)
 }
 
-fn engine_data_to_record_batch(data: Box<dyn EngineData>) -> KernelResult<RecordBatch> {
-    let arrow = ArrowEngineData::try_from_engine_data(data)?;
+fn engine_data_to_record_batch(data: Box<dyn EngineData>) -> Result<RecordBatch> {
+    let arrow = ArrowEngineData::try_from_engine_data(data).map_err(EngineError::from_legacy)?;
     Ok((*arrow).into())
 }
 
@@ -511,24 +506,25 @@ async fn write_one_parquet_file(
     first: Box<dyn EngineData>,
     batches: &mut impl ParquetBatchSource,
     rowcount_limit: usize,
-) -> KernelResult<FileSize> {
+) -> Result<FileSize> {
     let first = engine_data_to_record_batch(first)?;
     #[allow(deprecated)]
     let object_writer = ParquetObjectWriter::new(store, path);
     let mut writer =
-        AsyncArrowWriter::try_new_with_options(object_writer, first.schema(), writer_options())?;
-    writer.write(&first).await?;
+        AsyncArrowWriter::try_new_with_options(object_writer, first.schema(), writer_options())
+            .map_err(EngineError::external)?;
+    writer.write(&first).await.map_err(EngineError::external)?;
     let mut rows = first.num_rows();
     while rows <= rowcount_limit {
         let Some(engine_data) = batches.next_batch().await? else {
             break;
         };
         let batch = engine_data_to_record_batch(engine_data)?;
-        writer.write(&batch).await?;
+        writer.write(&batch).await.map_err(EngineError::external)?;
         rows = rows.saturating_add(batch.num_rows());
     }
     // finish() writes the footer; bytes_written() is accurate only after finish().
-    writer.finish().await?;
+    writer.finish().await.map_err(EngineError::external)?;
     Ok(writer.bytes_written() as u64)
 }
 
@@ -564,7 +560,7 @@ async fn open_parquet_file(
         {
             // also note doing HEAD then actual GET isn't atomic, and leaves us vulnerable
             // to file changing between the two calls.
-            let meta = store.head(&path).await?;
+            let meta = store.head(&path).await.map_err(KernelError::ObjectStore)?;
             ParquetObjectReader::new(store, path).with_file_size(meta.size)
         } else {
             ParquetObjectReader::new(store, path)
@@ -1385,7 +1381,7 @@ mod tests {
         ));
 
         // Create iterator with single batch
-        let data_iter: Box<dyn KernelResultIterator<Box<dyn EngineData>>> =
+        let data_iter: Box<dyn ResultIterator<Box<dyn EngineData>>> =
             Box::new(std::iter::once(Ok(engine_data)));
 
         // Test writing through the trait method
@@ -1645,7 +1641,7 @@ mod tests {
         ));
 
         // Create iterator with single batch
-        let data_iter: Box<dyn KernelResultIterator<Box<dyn EngineData>>> =
+        let data_iter: Box<dyn ResultIterator<Box<dyn EngineData>>> =
             Box::new(std::iter::once(Ok(engine_data)));
 
         // Write the data
@@ -2038,7 +2034,7 @@ mod tests {
             )])
             .unwrap(),
         ));
-        let data_iter: Box<dyn KernelResultIterator<Box<dyn EngineData>>> =
+        let data_iter: Box<dyn ResultIterator<Box<dyn EngineData>>> =
             Box::new(std::iter::once(Ok(engine_data)));
 
         // WHEN we write a parquet file to that path

@@ -41,7 +41,7 @@ fn get_domain_metadata_impl(
     domain: KernelResult<String>,
     extern_engine: &dyn ExternEngine,
     allocate_fn: AllocateStringFn,
-) -> KernelResult<NullableCvoid> {
+) -> delta_kernel::Result<NullableCvoid> {
     let workflow = snapshot.reader().get_domain_metadata_workflow(domain?);
     Ok(drive_kernel(extern_engine, workflow)?
         .and_then(|config| allocate_fn(kernel_string_slice!(config))))
@@ -133,7 +133,7 @@ fn visit_clustering_columns_impl(
     extern_engine: &dyn ExternEngine,
     engine_context: NullableCvoid,
     visitor: ClusteringColumnVisitor,
-) -> KernelResult<OptionalValue<usize>> {
+) -> delta_kernel::Result<OptionalValue<usize>> {
     let workflow = snapshot.reader().get_clustering_column_infos_workflow();
     let Some(infos) = drive_kernel(extern_engine, workflow)? else {
         return Ok(OptionalValue::None);
@@ -187,7 +187,7 @@ fn visit_domain_metadata_impl(
         key: KernelStringSlice,
         value: KernelStringSlice,
     ),
-) -> KernelResult<bool> {
+) -> delta_kernel::Result<bool> {
     let workflow = snapshot.reader().get_all_domain_metadata_workflow();
     let res = drive_kernel(extern_engine, workflow)?;
     res.iter().for_each(|metadata| {

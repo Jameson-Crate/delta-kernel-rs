@@ -567,7 +567,7 @@ fn create_table_txn_builder_build_impl(
     builder: CreateTableTransactionBuilder,
     committer: Box<dyn Committer>,
     extern_engine: &dyn ExternEngine,
-) -> KernelResult<Handle<ExclusiveCreateTableTransaction>> {
+) -> delta_kernel::Result<Handle<ExclusiveCreateTableTransaction>> {
     let workflow = builder.build_workflow();
     let create_txn = crate::drive_kernel(extern_engine, workflow)?;
     Ok(Box::new(FfiTransaction::new(create_txn, committer)).into())

@@ -32,11 +32,9 @@ use delta_kernel::coroutine::kernel::request::{
 use delta_kernel::coroutine::kernel::{
     Coroutine, CoroutineStep, PlanRequest, Request, StaticCoroutine, Workflow,
 };
-use delta_kernel::coroutine::{
-    AsyncResult as _, Cursor, Page, PageRequest, PagedOperation, drive_workflow_async,
-};
+use delta_kernel::coroutine::{Cursor, Page, PageRequest, PagedOperation, drive_workflow_async};
 use delta_kernel::engine::arrow_expression::ArrowEvaluationHandler;
-use delta_kernel::engine::arrow_utils::to_json_bytes;
+use delta_kernel::engine::arrow_utils::encode_json_write;
 use delta_kernel::metrics::{
     emit_json_read_completed, emit_parquet_read_completed, emit_storage_copy_completed,
     emit_storage_list_completed, emit_storage_read_completed,
@@ -44,8 +42,8 @@ use delta_kernel::metrics::{
 use delta_kernel::object_store::DynObjectStore;
 use delta_kernel::object_store::path::Path;
 use delta_kernel::{
-    EngineData, EvaluationHandler, ExpressionEvaluator, FileMeta, FileSize, FileSlice, KernelError,
-    KernelResult, PredicateEvaluator,
+    EngineData, EngineError, EngineResult, EvaluationHandler, ExpressionEvaluator, FileMeta,
+    FileSize, FileSlice, KernelError, KernelResult, PredicateEvaluator, Result,
 };
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt as _};
@@ -125,8 +123,8 @@ impl AsyncEngineConnector {
     /// Serve every request from `workflow` until it completes.
     ///
     /// Cancellation is owned entirely by this driver and is never delivered through a
-    /// [`delta_kernel::coroutine::Reply`]. Because this API otherwise returns [`KernelResult`],
-    /// driver cancellation is represented as [`KernelError::Cancelled`] at this outer boundary.
+    /// [`delta_kernel::coroutine::Reply`]. Driver cancellation returns [`KernelError::Cancelled`]
+    /// converted to the workflow's terminal error type.
     pub async fn run<O: Send + 'static, E: From<KernelError>>(
         &self,
         workflow: Workflow<'_, O, E>,
@@ -166,12 +164,16 @@ impl AsyncEngineConnector {
         match request {
             Request::ListForward(request) => respond_paged(self, request).await?,
             Request::ReadSmallFile(file, reply) => reply.send(self.read_small_file(file).await),
-            Request::Head(url, reply) => {
-                reply.send(head_impl(Arc::clone(&self.object_store), url).await)
-            }
-            Request::ReadParquetFooter(file, reply) => {
-                reply.send(read_parquet_footer_impl(Arc::clone(&self.object_store), file).await)
-            }
+            Request::Head(url, reply) => reply.send(
+                head_impl(Arc::clone(&self.object_store), url)
+                    .await
+                    .map_err(EngineError::from_legacy),
+            ),
+            Request::ReadParquetFooter(file, reply) => reply.send(
+                read_parquet_footer_impl(Arc::clone(&self.object_store), file)
+                    .await
+                    .map_err(EngineError::from_legacy),
+            ),
             Request::ReadJson(request) => respond_paged(self, request).await?,
             Request::ReadParquet(request) => respond_paged(self, request).await?,
             Request::ExecutePlan(PlanRequest::Available(reply)) => reply.send(Ok(false)),
@@ -180,9 +182,11 @@ impl AsyncEngineConnector {
                     "Default async connector does not execute plans",
                 ));
             }
-            Request::CreateEngineData(operation, reply) => {
-                reply.send(ArrowEvaluationHandler.create_many(operation.schema, operation.rows))
-            }
+            Request::CreateEngineData(operation, reply) => reply.send(
+                ArrowEvaluationHandler
+                    .create_many(operation.schema, operation.rows)
+                    .map_err(EngineError::from_legacy),
+            ),
             Request::CreateExpressionEvaluator(operation, reply) => reply.send(
                 ArrowEvaluationHandler
                     .new_expression_evaluator(
@@ -190,20 +194,24 @@ impl AsyncEngineConnector {
                         operation.expression,
                         operation.output_type,
                     )
-                    .map(|evaluator| Arc::new(evaluator) as _),
+                    .map(|evaluator| Arc::new(evaluator) as _)
+                    .map_err(EngineError::from_legacy),
             ),
             Request::CreatePredicateEvaluator(operation, reply) => reply.send(
                 ArrowEvaluationHandler
                     .new_predicate_evaluator(operation.input_schema, operation.predicate)
-                    .map(|evaluator| Arc::new(evaluator) as _),
+                    .map(|evaluator| Arc::new(evaluator) as _)
+                    .map_err(EngineError::from_legacy),
             ),
             Request::EvaluateExpression(operation, reply) => reply.send(
-                expression_evaluator(&operation.evaluator)
-                    .and_then(|evaluator| evaluator.evaluate(operation.input.as_ref())),
+                expression_evaluator(&operation.evaluator)?
+                    .evaluate(operation.input.as_ref())
+                    .map_err(EngineError::from_legacy),
             ),
             Request::EvaluatePredicate(operation, reply) => reply.send(
-                predicate_evaluator(&operation.evaluator)
-                    .and_then(|evaluator| evaluator.evaluate(operation.input.as_ref())),
+                predicate_evaluator(&operation.evaluator)?
+                    .evaluate(operation.input.as_ref())
+                    .map_err(EngineError::from_legacy),
             ),
             Request::WriteJson(operation, reply) => {
                 reply.send(Box::pin(self.write_json_file(*operation)).await)
@@ -245,14 +253,14 @@ impl AsyncEngineConnector {
     pub async fn advance<Y: Send + 'static, O: Send + 'static>(
         &self,
         input: &mut Coroutine<'_, Y, O>,
-    ) -> KernelResult<ControlFlow<O, Y>> {
+    ) -> Result<ControlFlow<O, Y>> {
         self.race_cancellation(self.advance_inner(input)).await
     }
 
     async fn advance_inner<Y, O>(
         &self,
         input: &mut Coroutine<'_, Y, O>,
-    ) -> KernelResult<ControlFlow<O, Y>>
+    ) -> Result<ControlFlow<O, Y>>
     where
         Y: Send + 'static,
         O: Send + 'static,
@@ -266,17 +274,23 @@ impl AsyncEngineConnector {
         }
     }
 
-    async fn write_json_file(&self, operation: WriteJsonFile) -> KernelResult<FileSize> {
+    async fn write_json_file(&self, operation: WriteJsonFile) -> Result<FileSize> {
         let mut input = operation.input;
         let mut buffer = Vec::new();
-        while let ControlFlow::Continue(data) = self.advance_inner(&mut input).await? {
-            buffer.extend(to_json_bytes(std::iter::once(data))?);
+        while let ControlFlow::Continue(data) = self
+            .advance_inner(&mut input)
+            .await
+            .map_err(delta_kernel::Error::into_input_error)?
+        {
+            buffer.extend(encode_json_write(std::iter::once(
+                data.map_err(delta_kernel::Error::into_input_error),
+            ))?);
         }
         let store = Arc::clone(&self.object_store);
         write_json_file_impl(store, operation.url, buffer, operation.overwrite).await
     }
 
-    async fn write_parquet_file(&self, operation: WriteParquetFile) -> KernelResult<FileSize> {
+    async fn write_parquet_file(&self, operation: WriteParquetFile) -> Result<FileSize> {
         let WriteParquetFile { url, mut input } = operation;
         let batches = CoroutineParquetSource {
             connector: self,
@@ -288,7 +302,7 @@ impl AsyncEngineConnector {
     async fn write_parquet_files(
         &self,
         operation: WriteParquetFiles,
-    ) -> KernelResult<WriteParquetFilesResult> {
+    ) -> Result<WriteParquetFilesResult> {
         let WriteParquetFiles { write, mut input } = operation;
         write_parquet_files_impl(
             Arc::clone(&self.object_store),
@@ -301,33 +315,49 @@ impl AsyncEngineConnector {
         .await
     }
 
-    async fn write_bytes(&self, operation: WriteBytes) -> KernelResult<()> {
-        let path = Path::from_url_path(operation.url.path())?;
+    async fn write_bytes(&self, operation: WriteBytes) -> EngineResult<()> {
+        let path = Path::from_url_path(operation.url.path()).map_err(EngineError::external)?;
         let store = Arc::clone(&self.object_store);
-        put_impl(store, path, operation.data, operation.overwrite).await
+        put_impl(store, path, operation.data, operation.overwrite)
+            .await
+            .map_err(EngineError::from_legacy)
     }
 
-    async fn copy_atomic(&self, operation: CopyAtomic) -> KernelResult<()> {
-        let source = Path::from_url_path(operation.source.path())?;
-        let destination = Path::from_url_path(operation.destination.path())?;
-        copy_atomic_impl(Arc::clone(&self.object_store), source, destination).await
+    async fn copy_atomic(&self, operation: CopyAtomic) -> EngineResult<()> {
+        let source = Path::from_url_path(operation.source.path()).map_err(EngineError::external)?;
+        let destination =
+            Path::from_url_path(operation.destination.path()).map_err(EngineError::external)?;
+        copy_atomic_impl(Arc::clone(&self.object_store), source, destination)
+            .await
+            .map_err(EngineError::from_legacy)
     }
 
-    async fn read_small_file(&self, file: FileSlice) -> KernelResult<Option<Bytes>> {
+    async fn read_small_file(&self, file: FileSlice) -> EngineResult<Option<Bytes>> {
         let start = Instant::now();
         let stream = read_files_impl(
             self.object_store.clone(),
             vec![file],
             self.storage_readahead,
         )
-        .await?;
+        .await
+        .map_err(EngineError::from_legacy)?;
         let observe = |bytes: &Bytes| (1, bytes.len() as u64);
         let mut stream = metered_stream(stream, start, observe, emit_storage_read_completed);
-        let data = stream.next().await.transpose()?;
-        if stream.next().await.transpose()?.is_some() {
-            return Err(KernelError::internal_error(
+        let data = stream
+            .next()
+            .await
+            .transpose()
+            .map_err(EngineError::from_legacy)?;
+        if stream
+            .next()
+            .await
+            .transpose()
+            .map_err(EngineError::from_legacy)?
+            .is_some()
+        {
+            return Err(EngineError::from_legacy(KernelError::internal_error(
                 "single-file read returned more than one result",
-            ));
+            )));
         }
         Ok(data)
     }
@@ -336,9 +366,9 @@ impl AsyncEngineConnector {
     async fn next_data<Op>(
         &self,
         stream: ResultStream<Box<dyn EngineData>>,
-    ) -> KernelResult<Page<Op>>
+    ) -> EngineResult<Page<Op>>
     where
-        Op: PagedOperation<Page = Vec<KernelResult<Box<dyn EngineData>>>>,
+        Op: PagedOperation<Page = Vec<EngineResult<Box<dyn EngineData>>>>,
     {
         next_page(stream, 1).await
     }
@@ -371,9 +401,9 @@ type EmitMetric = fn(Duration, u64, u64);
 trait AsyncPagination<Op: PagedOperation> {
     type State: Any + Send;
 
-    async fn prepare(&self, operation: Op) -> KernelResult<Self::State>;
+    async fn prepare(&self, operation: Op) -> EngineResult<Self::State>;
 
-    async fn next(&self, state: Self::State) -> KernelResult<Page<Op>>;
+    async fn next(&self, state: Self::State) -> EngineResult<Page<Op>>;
 }
 
 async fn respond_paged<C, Op>(connector: &C, request: PageRequest<Op>) -> KernelResult<()>
@@ -386,11 +416,7 @@ where
             reply.send(connector.prepare(operation).await.map(Cursor::new));
         }
         PageRequest::Next(cursor, reply) => {
-            let result = cursor
-                .into_inner()
-                .and_then_async(|state| connector.next(state))
-                .await;
-            reply.send(result);
+            reply.send(connector.next(cursor.into_inner()?).await);
         }
     }
     Ok(())
@@ -399,20 +425,21 @@ where
 impl AsyncPagination<ForwardListing> for AsyncEngineConnector {
     type State = ResultStream<FileMeta>;
 
-    async fn prepare(&self, ForwardListing(bounds): ForwardListing) -> KernelResult<Self::State> {
+    async fn prepare(&self, ForwardListing(bounds): ForwardListing) -> EngineResult<Self::State> {
         let start = Instant::now();
         let stream = list_from_impl(
             Arc::clone(&self.object_store),
             bounds.low.clone(),
             Some(bounds.high.clone()),
         )
-        .await?;
+        .await
+        .map_err(EngineError::from_legacy)?;
         let observe = |_: &FileMeta| (1, 0);
         let emit = |elapsed, num_files, _| emit_storage_list_completed(elapsed, num_files);
         Ok(Box::pin(metered_stream(stream, start, observe, emit)))
     }
 
-    async fn next(&self, stream: Self::State) -> KernelResult<Page<ForwardListing>> {
+    async fn next(&self, stream: Self::State) -> EngineResult<Page<ForwardListing>> {
         next_page(stream, ForwardListing::DEFAULT_PAGE_SIZE).await
     }
 }
@@ -420,7 +447,7 @@ impl AsyncPagination<ForwardListing> for AsyncEngineConnector {
 impl AsyncPagination<ReadJsonFiles> for AsyncEngineConnector {
     type State = ResultStream<Box<dyn EngineData>>;
 
-    async fn prepare(&self, read: ReadJsonFiles) -> KernelResult<Self::State> {
+    async fn prepare(&self, read: ReadJsonFiles) -> EngineResult<Self::State> {
         let num_files = read.files.len() as u64;
         let bytes_read = read.files.iter().map(|file| file.size).sum();
         let stream = read_json_files_impl(
@@ -431,12 +458,13 @@ impl AsyncPagination<ReadJsonFiles> for AsyncEngineConnector {
             self.batch_size.get(),
             self.buffer_size.get(),
         )
-        .await?;
+        .await
+        .map_err(EngineError::from_legacy)?;
         let emit = |_, num_files, bytes_read| emit_json_read_completed(num_files, bytes_read);
         Ok(precounted_stream(stream, num_files, bytes_read, emit))
     }
 
-    async fn next(&self, stream: Self::State) -> KernelResult<Page<ReadJsonFiles>> {
+    async fn next(&self, stream: Self::State) -> EngineResult<Page<ReadJsonFiles>> {
         self.next_data(stream).await
     }
 }
@@ -444,7 +472,7 @@ impl AsyncPagination<ReadJsonFiles> for AsyncEngineConnector {
 impl AsyncPagination<ReadParquetFiles> for AsyncEngineConnector {
     type State = ResultStream<Box<dyn EngineData>>;
 
-    async fn prepare(&self, read: ReadParquetFiles) -> KernelResult<Self::State> {
+    async fn prepare(&self, read: ReadParquetFiles) -> EngineResult<Self::State> {
         let num_files = read.files.len() as u64;
         let bytes_read = read.files.iter().map(|file| file.size).sum();
         let stream = read_parquet_files_impl(
@@ -455,12 +483,13 @@ impl AsyncPagination<ReadParquetFiles> for AsyncEngineConnector {
             self.buffer_size.get(),
             self.batch_size.get(),
         )
-        .await?;
+        .await
+        .map_err(EngineError::from_legacy)?;
         let emit = |_, num_files, bytes_read| emit_parquet_read_completed(num_files, bytes_read);
         Ok(precounted_stream(stream, num_files, bytes_read, emit))
     }
 
-    async fn next(&self, stream: Self::State) -> KernelResult<Page<ReadParquetFiles>> {
+    async fn next(&self, stream: Self::State) -> EngineResult<Page<ReadParquetFiles>> {
         self.next_data(stream).await
     }
 }
@@ -468,13 +497,20 @@ impl AsyncPagination<ReadParquetFiles> for AsyncEngineConnector {
 /// Pulls write batches from a Kernel coroutine as the Parquet writer requests them.
 struct CoroutineParquetSource<'a> {
     connector: &'a AsyncEngineConnector,
-    input: &'a mut StaticCoroutine<KernelResult<Box<dyn EngineData>>>,
+    input: &'a mut StaticCoroutine<Result<Box<dyn EngineData>>>,
 }
 
 impl ParquetBatchSource for CoroutineParquetSource<'_> {
-    async fn next_batch(&mut self) -> KernelResult<Option<Box<dyn EngineData>>> {
-        match self.connector.advance_inner(self.input).await? {
-            ControlFlow::Continue(data) => Ok(Some(data?)),
+    async fn next_batch(&mut self) -> Result<Option<Box<dyn EngineData>>> {
+        match self
+            .connector
+            .advance_inner(self.input)
+            .await
+            .map_err(delta_kernel::Error::into_input_error)?
+        {
+            ControlFlow::Continue(data) => {
+                Ok(Some(data.map_err(delta_kernel::Error::into_input_error)?))
+            }
             ControlFlow::Break(()) => Ok(None),
         }
     }
@@ -545,25 +581,33 @@ fn precounted_stream<T: Send + 'static>(
 ///
 /// A full page carries a cursor for the remaining items; a short page ends the stream. Items are
 /// never `Cancelled`: the driver races cancellation and drops the stream.
-async fn next_page<Op, T>(mut stream: ResultStream<T>, size: usize) -> KernelResult<Page<Op>>
+async fn next_page<Op, T>(mut stream: ResultStream<T>, size: usize) -> EngineResult<Page<Op>>
 where
-    Op: PagedOperation<Page = Vec<KernelResult<T>>>,
+    Op: PagedOperation<Page = Vec<EngineResult<T>>>,
     T: Send + 'static,
 {
-    let data: Vec<_> = stream.by_ref().take(size).collect().await;
+    let data: Vec<_> = stream
+        .by_ref()
+        .take(size)
+        .map(|item| item.map_err(EngineError::from_legacy))
+        .collect()
+        .await;
     let next = (data.len() == size).then(|| Cursor::new(stream));
     Ok(Page { data, next })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
+
     use delta_kernel::coroutine::PageGenerator;
     use delta_kernel::coroutine::generator::{
         AsyncIntoIterator as _, BoundGenerator as _, GeneratorExt as _,
     };
     use delta_kernel::coroutine::kernel::request::{ForwardListing, ListingBounds};
     use delta_kernel::coroutine::kernel::{
-        ChannelExt as _, StaticCoroutine, WorkflowStep, static_workflow, workflow,
+        ChannelExt as _, StaticCoroutine, WorkflowStep, drive_with_engine, static_workflow,
+        workflow,
     };
     use delta_kernel::expressions::{col, lit};
     use delta_kernel::object_store::ObjectStoreExt as _;
@@ -572,10 +616,15 @@ mod tests {
     use delta_kernel::object_store::path::Path;
     use delta_kernel::schema::{DataType, schema_ref};
     use delta_kernel::transaction::create_table::create_table;
-    use delta_kernel::{FileMeta, ParquetMultiFileWrite};
+    use delta_kernel::{
+        DeltaError, DeltaErrorCondition, EngineErrorCondition, Error, FileMeta,
+        ParquetMultiFileWrite,
+    };
+    use rstest::rstest;
     use url::Url;
 
     use super::*;
+    use crate::DefaultEngine;
 
     #[tokio::test]
     async fn reads_small_file_through_native_async_storage() {
@@ -586,7 +635,7 @@ mod tests {
             .unwrap();
         let connector = AsyncEngineConnector::new(Arc::clone(&store));
         let workflow = static_workflow!(|channel| {
-            channel.read_small_file(Url::parse("memory:///data")?, None)
+            channel.read_small_file(Url::parse("memory:///data").unwrap(), None)
         });
 
         let bytes = connector.run(workflow).await.unwrap().unwrap();
@@ -598,12 +647,109 @@ mod tests {
     async fn missing_small_file_returns_file_not_found() {
         let connector = AsyncEngineConnector::new(Arc::new(InMemory::new()));
         let workflow = static_workflow!(|channel| {
-            channel.read_small_file(Url::parse("memory:///missing")?, None)
+            channel.read_small_file(Url::parse("memory:///missing").unwrap(), None)
         });
 
         let error = connector.run(workflow).await.unwrap_err();
 
-        assert!(matches!(error, KernelError::FileNotFound(_)));
+        assert_missing_file(error, false);
+    }
+
+    fn assert_missing_file(error: Error, parquet: bool) {
+        let Error::Engine(error) = error else {
+            panic!("expected engine failure: {error:?}")
+        };
+        assert!(
+            matches!(error.condition(), EngineErrorCondition::FileNotFound { path } if path == "missing")
+        );
+        let mut source = error.source().unwrap();
+        if parquet {
+            assert!(source.is::<delta_kernel::parquet::errors::ParquetError>());
+            source = source.source().unwrap();
+        }
+        assert!(
+            matches!(source.downcast_ref::<delta_kernel::object_store::Error>(),
+            Some(delta_kernel::object_store::Error::NotFound { path, .. }) if path == "missing")
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn missing_file_preserves_source_on_lazy_read(#[values(true, false)] parquet: bool) {
+        let connector = AsyncEngineConnector::new(Arc::new(InMemory::new()));
+        let file = FileMeta::new(Url::parse("memory:///missing").unwrap(), 0, 0);
+        let workflow = static_workflow!(async move |channel| {
+            let schema = schema_ref! { nullable "value": LONG };
+            let item = if parquet {
+                let prepared = channel
+                    .prepare_parquet_files([file], schema, None)
+                    .await
+                    .expect("opening the file is lazy");
+                channel.bind(prepared).next().await?
+            } else {
+                let mut batches = channel
+                    .read_json_files([file], schema, None)
+                    .await
+                    .expect("opening the file is lazy");
+                batches.next().await?
+            };
+            item.expect("missing file yields an error").map(|_| ())
+        });
+        assert_missing_file(connector.run(workflow).await.unwrap_err(), parquet);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn writer_propagates_input_errors_without_creating_a_file(
+        #[values(true, false)] native: bool,
+        #[values(true, false)] json: bool,
+        #[values(true, false)] delta: bool,
+    ) {
+        let store: Arc<DynObjectStore> = Arc::new(InMemory::new());
+        let engine = DefaultEngine::builder(store.clone()).build();
+        let workflow = static_workflow!(async move |channel| {
+            let url = Url::parse("memory:///output").unwrap();
+            let error = if delta {
+                Error::Delta(DeltaError::path_does_not_exist(
+                    "input",
+                    std::io::Error::other("missing"),
+                ))
+            } else {
+                Error::Kernel(KernelError::MissingVersion(42))
+            };
+            if json {
+                let input =
+                    StaticCoroutine::from_generator(std::iter::once(Err(error)).into_generator());
+                channel.write_json_file(&url, input, false).await
+            } else {
+                let input =
+                    StaticCoroutine::from_generator(std::iter::once(Err(error)).into_generator());
+                channel.write_parquet_file(url, input).await
+            }
+        });
+        let result = if native {
+            engine.async_connector().run(workflow).await
+        } else {
+            drive_with_engine(&engine, workflow)
+        };
+
+        if delta {
+            assert!(
+                matches!(result, Err(Error::Delta(ref e))
+                if e.condition() == DeltaErrorCondition::DeltaPathDoesNotExist
+                && e.parameters()[0].value() == "input"),
+                "{result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, Err(Error::Kernel(KernelError::MissingVersion(42)))),
+                "{result:?}"
+            );
+        }
+        assert!(matches!(
+            store.head(&Path::from("output")).await,
+            Err(delta_kernel::object_store::Error::NotFound { .. })
+        ));
     }
 
     #[tokio::test]
@@ -613,7 +759,7 @@ mod tests {
         let connector =
             AsyncEngineConnector::new(Arc::new(InMemory::new())).with_cancellation_token(token);
         let mut workflow = static_workflow!(|channel| {
-            channel.read_small_file(Url::parse("memory:///data")?, None)
+            channel.read_small_file(Url::parse("memory:///data").unwrap(), None)
         });
         let WorkflowStep::Request(request) = workflow.try_advance().unwrap() else {
             panic!("read workflow completed without a request");
@@ -659,7 +805,9 @@ mod tests {
 
         let data = store.get(&Path::from("copy")).await.unwrap().bytes().await;
         assert_eq!(data.unwrap(), Bytes::from_static(b"delta"));
-        assert!(matches!(error, KernelError::FileAlreadyExists(_)));
+        assert!(
+            matches!(error, Error::Engine(e) if matches!(e.condition(), EngineErrorCondition::FileAlreadyExists { .. }))
+        );
     }
 
     #[tokio::test]
@@ -875,6 +1023,6 @@ mod tests {
 
         let result = connector.run(workflow).await;
 
-        assert!(matches!(result, Err(KernelError::Cancelled)));
+        assert!(matches!(result, Err(Error::Kernel(KernelError::Cancelled))));
     }
 }

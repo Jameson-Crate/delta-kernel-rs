@@ -43,7 +43,7 @@ use crate::log_replay::deduplicator::{Deduplicator as _, FileActionInfo};
 use crate::log_replay::{ActionsBatch, FileActionDeduplicator, FileActionKey, HasSelectionVector};
 use crate::schema::{ColumnName, ColumnNamesAndTypes, DataType, column_name};
 use crate::utils::require;
-use crate::{KernelError, KernelResult, KernelResultIterator};
+use crate::{KernelError, KernelResult, Result, ResultIterator};
 
 /// Filters log segment actions for action reconciliation.
 pub(crate) struct ActionReconciliationProcessor {
@@ -143,7 +143,7 @@ impl ActionReconciliationIteratorState {
 /// This iterator yields a stream of [`FilteredEngineData`] items while, tracking action
 /// counts. Used by both checkpoint and log compaction workflows.
 pub struct ActionReconciliationIterator {
-    inner: Box<dyn KernelResultIterator<FilteredEngineData>>,
+    inner: Box<dyn ResultIterator<FilteredEngineData>>,
     state: Arc<ActionReconciliationIteratorState>,
 }
 
@@ -156,7 +156,7 @@ pub(crate) struct ActionReconciliationState<A, S> {
 impl ActionReconciliationIterator {
     /// Creates an iterator over filtered data with shared reconciliation counters.
     pub(crate) fn new(
-        inner: Box<dyn KernelResultIterator<FilteredEngineData>>,
+        inner: Box<dyn ResultIterator<FilteredEngineData>>,
         state: Arc<ActionReconciliationIteratorState>,
     ) -> Self {
         Self { inner, state }
@@ -204,8 +204,8 @@ where
     /// Helper to transform a batch: update metrics and extract filtered data
     fn transform_batch(
         &mut self,
-        batch: Option<KernelResult<ActionReconciliationBatch>>,
-    ) -> Option<KernelResult<FilteredEngineData>> {
+        batch: Option<Result<ActionReconciliationBatch>>,
+    ) -> Option<Result<FilteredEngineData>> {
         let Some(batch) = batch else {
             self.state
                 .borrow()
@@ -230,9 +230,9 @@ where
         }))
     }
 
-    async fn advance(&mut self) -> KernelResult<Option<KernelResult<FilteredEngineData>>>
+    async fn advance(&mut self) -> Result<Option<Result<FilteredEngineData>>>
     where
-        A: BoundGenerator<Item = KernelResult<ActionReconciliationBatch>, Output = ()> + Unpin,
+        A: BoundGenerator<Item = Result<ActionReconciliationBatch>, Output = ()> + Unpin,
     {
         let batch = self.actions.next().await?;
         Ok(self.transform_batch(batch))
@@ -265,7 +265,7 @@ impl std::fmt::Debug for ActionReconciliationIterator {
 }
 
 impl Iterator for ActionReconciliationIterator {
-    type Item = KernelResult<FilteredEngineData>;
+    type Item = Result<FilteredEngineData>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.inner.next()
@@ -918,7 +918,7 @@ mod tests {
     fn reconciliation_counts_retained_unique_file_actions_across_batches(
         #[case] minimum_file_retention_timestamp: i64,
         #[case] expected_remove_count: i64,
-    ) -> KernelResult<()> {
+    ) -> Result<()> {
         let input_batches = vec![
             create_batch(vec![
                 r#"{"remove":{"path":"removed","deletionTimestamp":100,"dataChange":true}}"#,
@@ -944,12 +944,16 @@ mod tests {
             ActionReconciliationProcessor::new(minimum_file_retention_timestamp, None, None);
         let actions = input_batches
             .into_iter()
-            .map(move |batch| processor.process_actions_batch(batch))
+            .map(move |batch| {
+                processor
+                    .process_actions_batch(batch)
+                    .map_err(crate::Error::from)
+            })
             .into_generator();
         let (data, state) = ActionReconciliationState::with_shared_state(actions);
         let engine = SyncEngine::new();
         let iterator = iterate_prepared_result_coroutine_with_engine!(&engine, |_channel| {
-            std::future::ready(KernelResult::Ok(data))
+            std::future::ready(crate::Result::Ok(data))
         })?;
         assert!(!state.is_exhausted());
 

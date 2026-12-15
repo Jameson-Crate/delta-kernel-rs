@@ -871,7 +871,7 @@ async fn timezone_aware_parsed_partition_values_report_invalid_input(
         )
         .build();
     let error = match scan {
-        Err(error) => error,
+        Err(error) => error.into(),
         Ok(scan) => match scan.scan_metadata(engine.as_ref()) {
             Err(error) => error,
             Ok(mut metadata) => {

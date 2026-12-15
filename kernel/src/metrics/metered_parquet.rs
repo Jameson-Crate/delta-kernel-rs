@@ -10,7 +10,7 @@ use crate::metrics::events::emit_parquet_read_completed;
 use crate::schema::SchemaRef;
 use crate::{
     CancellationTokenRef, EngineData, FileDataReadResultIterator, FileMeta, FileSize, KernelResult,
-    KernelResultIterator, ParquetFooter, ParquetHandler, ParquetMultiFileWrite, PredicateRef,
+    ParquetFooter, ParquetHandler, ParquetMultiFileWrite, PredicateRef, Result, ResultIterator,
 };
 
 /// Decorator over an engine-provided `Arc<dyn ParquetHandler>` that emits a
@@ -88,16 +88,16 @@ impl ParquetHandler for MeteredParquetHandler {
     fn write_parquet_file(
         &self,
         location: url::Url,
-        data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<FileSize> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<FileSize> {
         self.inner.write_parquet_file(location, data)
     }
 
     fn write_parquet_files(
         &self,
         write: ParquetMultiFileWrite,
-        data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<Vec<(url::Url, FileSize)>> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<Vec<(url::Url, FileSize)>> {
         self.inner.write_parquet_files(write, data)
     }
 
@@ -158,8 +158,8 @@ mod tests {
         fn write_parquet_file(
             &self,
             _location: Url,
-            _data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-        ) -> KernelResult<FileSize> {
+            _data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+        ) -> Result<FileSize> {
             Ok(0)
         }
 

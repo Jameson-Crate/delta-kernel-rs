@@ -18,11 +18,15 @@ use crate::expressions::{ExpressionRef, PredicateRef};
 pub use crate::plans::Operation as PlanOperation;
 use crate::schema::{DataType, SchemaRef};
 use crate::{
-    EngineData, FileMeta, FileSize, FileSlice, KernelResult, ParquetFooter, ParquetMultiFileWrite,
-    Scalar,
+    EngineData, EngineResult, FileMeta, FileSize, FileSlice, ParquetFooter, ParquetMultiFileWrite,
+    Result, Scalar,
 };
 
 /// Operations Kernel can request from a connector.
+///
+/// When driving write input, apply [`Error::into_input_error`](crate::Error::into_input_error)
+/// to both failures advancing the input coroutine and errors yielded by it. This keeps a nested
+/// failure from triggering conflict or retry handling for the destination.
 #[derive(From)]
 pub enum Request {
     /// List a bounded path range in ascending order.
@@ -31,11 +35,11 @@ pub enum Request {
     ///
     /// Missing-object failures remain connector errors. `Ok(None)` means the connector returned no
     /// result. Extra objects from a single-file read are an error.
-    ReadSmallFile(FileSlice, Reply<Option<Bytes>>),
+    ReadSmallFile(FileSlice, Reply<EngineResult<Option<Bytes>>>),
     /// Fetch metadata for one object.
-    Head(Url, Reply<FileMeta>),
+    Head(Url, Reply<EngineResult<FileMeta>>),
     /// Read one Parquet footer.
-    ReadParquetFooter(FileMeta, Reply<ParquetFooter>),
+    ReadParquetFooter(FileMeta, Reply<EngineResult<ParquetFooter>>),
     /// Read JSON files as ordered [`EngineData`] batches. Each file may produce multiple batches,
     /// but batches may not span files.
     ReadJson(PageRequest<ReadJsonFiles>),
@@ -45,42 +49,51 @@ pub enum Request {
     /// Execute a declarative plan operation.
     ExecutePlan(PlanRequest),
     /// Materialize scalar rows as one [`EngineData`] batch.
-    CreateEngineData(CreateEngineData, Reply<Box<dyn EngineData>>),
+    CreateEngineData(CreateEngineData, Reply<EngineResult<Box<dyn EngineData>>>),
     /// Prepare an expression evaluator for repeated use.
-    CreateExpressionEvaluator(CreateExpressionEvaluator, Reply<ExpressionEvaluatorHandle>),
+    CreateExpressionEvaluator(
+        CreateExpressionEvaluator,
+        Reply<EngineResult<ExpressionEvaluatorHandle>>,
+    ),
     /// Prepare a predicate evaluator for repeated use.
-    CreatePredicateEvaluator(CreatePredicateEvaluator, Reply<PredicateEvaluatorHandle>),
+    CreatePredicateEvaluator(
+        CreatePredicateEvaluator,
+        Reply<EngineResult<PredicateEvaluatorHandle>>,
+    ),
     /// Evaluate a prepared expression against one [`EngineData`] batch.
-    EvaluateExpression(EvaluateExpression, Reply<Box<dyn EngineData>>),
+    EvaluateExpression(EvaluateExpression, Reply<EngineResult<Box<dyn EngineData>>>),
     /// Evaluate a prepared predicate against one [`EngineData`] batch.
-    EvaluatePredicate(EvaluatePredicate, Reply<Box<dyn EngineData>>),
+    EvaluatePredicate(EvaluatePredicate, Reply<EngineResult<Box<dyn EngineData>>>),
     /// Write one newline-delimited JSON file from streamed row batches.
-    WriteJson(Box<WriteJsonFile>, Reply<FileSize>),
+    WriteJson(Box<WriteJsonFile>, Reply<Result<FileSize>>),
     /// Write one Parquet file from streamed row batches.
-    WriteParquet(Box<WriteParquetFile>, Reply<FileSize>),
+    WriteParquet(Box<WriteParquetFile>, Reply<Result<FileSize>>),
     /// Write streamed row batches to connector-selected Parquet files.
-    WriteParquetFiles(Box<WriteParquetFiles>, Reply<WriteParquetFilesResult>),
+    WriteParquetFiles(
+        Box<WriteParquetFiles>,
+        Reply<Result<WriteParquetFilesResult>>,
+    ),
     /// Write one complete object.
-    WriteBytes(WriteBytes, Reply<()>),
+    WriteBytes(WriteBytes, Reply<EngineResult<()>>),
     /// Copy one immutable object to a new destination. The connector must fail with
-    /// [`crate::KernelError::FileAlreadyExists`] if the destination already exists.
-    CopyAtomic(CopyAtomic, Reply<()>),
+    /// [`crate::EngineErrorCondition::FileAlreadyExists`] if the destination already exists.
+    CopyAtomic(CopyAtomic, Reply<EngineResult<()>>),
     /// Commit one prepared transaction through a connector-selected committer.
-    Commit(Box<Commit>, Reply<CommitResponse>),
+    Commit(Box<Commit>, Reply<Result<CommitResponse>>),
     /// Verifies that the connector selected a catalog committer.
-    RequireCatalogCommitter(Reply<()>),
+    RequireCatalogCommitter(Reply<Result<()>>),
     /// Publish catalog commits through a connector-selected committer.
-    Publish(PublishMetadata, Reply<()>),
+    Publish(PublishMetadata, Reply<Result<()>>),
 }
 
 /// Declarative plan operations with result-specific reply types.
 pub enum PlanRequest {
     /// Reports whether the connector executes declarative plans. Every connector must reply.
-    Available(Reply<bool>),
+    Available(Reply<EngineResult<bool>>),
     /// Executes a query plan in connector-selected pages.
     Query(PageRequest<PlanOperation>),
     /// Reads a Parquet footer through the plan-execution path.
-    ParquetFooter(FileMeta, Reply<ParquetFooter>),
+    ParquetFooter(FileMeta, Reply<EngineResult<ParquetFooter>>),
 }
 
 impl From<PageRequest<PlanOperation>> for Request {
@@ -90,7 +103,7 @@ impl From<PageRequest<PlanOperation>> for Request {
 }
 
 impl PagedOperation for PlanOperation {
-    type Page = Vec<KernelResult<Box<dyn EngineData>>>;
+    type Page = Vec<EngineResult<Box<dyn EngineData>>>;
 }
 
 /// Uninhabited plan operation used when declarative plans are disabled.
@@ -119,7 +132,7 @@ impl ForwardListing {
 }
 
 impl PagedOperation for ForwardListing {
-    type Page = Vec<KernelResult<FileMeta>>;
+    type Page = Vec<EngineResult<FileMeta>>;
 }
 
 /// Paginated JSON file read.
@@ -149,7 +162,7 @@ impl ReadJsonFiles {
 }
 
 impl PagedOperation for ReadJsonFiles {
-    type Page = Vec<KernelResult<Box<dyn EngineData>>>;
+    type Page = Vec<EngineResult<Box<dyn EngineData>>>;
 }
 
 /// Paginated Parquet file read.
@@ -179,7 +192,7 @@ impl ReadParquetFiles {
 }
 
 impl PagedOperation for ReadParquetFiles {
-    type Page = Vec<KernelResult<Box<dyn EngineData>>>;
+    type Page = Vec<EngineResult<Box<dyn EngineData>>>;
 }
 
 // === Evaluation ===
@@ -238,8 +251,8 @@ pub type WriteParquetFilesResult = Vec<(Url, FileSize)>;
 pub struct WriteJsonFile {
     /// Destination URL.
     pub url: Url,
-    /// Row batches to serialize in yield order.
-    pub input: StaticCoroutine<KernelResult<FilteredEngineData>>,
+    /// Row batches to serialize in yield order. See [`Request`] for input error handling.
+    pub input: StaticCoroutine<Result<FilteredEngineData>>,
     /// Whether an existing destination may be overwritten.
     pub overwrite: bool,
 }
@@ -249,8 +262,8 @@ pub struct WriteJsonFile {
 pub struct WriteParquetFile {
     /// Destination URL.
     pub url: Url,
-    /// Row batches to serialize in yield order.
-    pub input: StaticCoroutine<KernelResult<Box<dyn EngineData>>>,
+    /// Row batches to serialize in yield order. See [`Request`] for input error handling.
+    pub input: StaticCoroutine<Result<Box<dyn EngineData>>>,
 }
 
 /// Writes one row stream to connector-selected Parquet files.
@@ -258,8 +271,8 @@ pub struct WriteParquetFile {
 pub struct WriteParquetFiles {
     /// Connector-owned file placement and sizing policy.
     pub write: ParquetMultiFileWrite,
-    /// Row batches to serialize in yield order.
-    pub input: StaticCoroutine<KernelResult<Box<dyn EngineData>>>,
+    /// Row batches to serialize in yield order. See [`Request`] for input error handling.
+    pub input: StaticCoroutine<Result<Box<dyn EngineData>>>,
 }
 
 /// Writes raw bytes as the entire contents of one object.
@@ -270,7 +283,7 @@ pub struct WriteBytes {
     /// Complete object contents.
     pub data: Bytes,
     /// Whether an existing destination may be overwritten. If not, an existing destination fails
-    /// with [`crate::KernelError::FileAlreadyExists`].
+    /// with [`crate::EngineErrorCondition::FileAlreadyExists`].
     pub overwrite: bool,
 }
 

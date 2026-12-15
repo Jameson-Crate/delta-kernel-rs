@@ -10,7 +10,7 @@ use crate::metrics::events::emit_json_read_completed;
 use crate::schema::SchemaRef;
 use crate::{
     CancellationTokenRef, EngineData, FileDataReadResultIterator, FileMeta, FileSize,
-    FilteredEngineData, JsonHandler, KernelResult, KernelResultIterator, PredicateRef,
+    FilteredEngineData, JsonHandler, KernelResult, PredicateRef, Result, ResultIterator,
 };
 
 /// Decorator over an engine-provided `Arc<dyn JsonHandler>` that emits a
@@ -94,9 +94,9 @@ impl JsonHandler for MeteredJsonHandler {
     fn write_json_file(
         &self,
         path: &url::Url,
-        data: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
+        data: Box<dyn ResultIterator<FilteredEngineData> + '_>,
         overwrite: bool,
-    ) -> KernelResult<FileSize> {
+    ) -> Result<FileSize> {
         self.inner.write_json_file(path, data, overwrite)
     }
 }
@@ -162,11 +162,14 @@ mod tests {
         fn write_json_file(
             &self,
             _path: &Url,
-            _data: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
+            _data: Box<dyn ResultIterator<FilteredEngineData> + '_>,
             _overwrite: bool,
-        ) -> KernelResult<FileSize> {
+        ) -> Result<FileSize> {
             self.write_size.ok_or_else(|| {
-                crate::KernelError::generic("StubJsonHandler does not support writes")
+                crate::EngineError::from_legacy(crate::KernelError::generic(
+                    "StubJsonHandler does not support writes",
+                ))
+                .into()
             })
         }
     }

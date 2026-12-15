@@ -257,7 +257,7 @@ fn update_table_txn_update_deletion_vectors_impl(
     txn: &mut Transaction,
     dv_map: DvDescriptorMap,
     scan_iter: &crate::scan::ScanMetadataIterator,
-) -> KernelResult<()> {
+) -> delta_kernel::Result<()> {
     let mut guard = scan_iter.lock_iter()?;
     let files_iter = Transaction::scan_metadata_to_engine_data(&mut **guard);
     txn.update_deletion_vectors(dv_map.inner, files_iter)

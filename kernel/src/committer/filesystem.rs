@@ -17,7 +17,7 @@ use crate::coroutine::kernel::{
 };
 #[cfg(feature = "declarative-plans")]
 use crate::plans::{RelationRef, ScopedPlanExecutor};
-use crate::{Engine, FileMeta, KernelError, KernelResult};
+use crate::{Engine, FileMeta, KernelError, Result};
 
 /// The `FileSystemCommitter` is an internal implementation of the `Committer` trait which
 /// commits to a file system directly via `Engine::json_handler().write_json_file` for
@@ -34,9 +34,9 @@ impl FileSystemCommitter {
     }
 
     fn commit_response(
-        result: KernelResult<FileMeta>,
+        result: Result<FileMeta>,
         version: crate::Version,
-    ) -> KernelResult<CommitResponse> {
+    ) -> Result<CommitResponse> {
         match result {
             Ok(file_meta) => {
                 info!(
@@ -45,7 +45,7 @@ impl FileSystemCommitter {
                 );
                 Ok(CommitResponse::Committed { file_meta })
             }
-            Err(KernelError::FileAlreadyExists(_)) => {
+            Err(e) if e.is_file_already_exists() => {
                 info!(
                     conflicting_version = version,
                     "Filesystem commit conflict: target version already exists"
@@ -67,10 +67,7 @@ impl FileSystemCommitter {
         fields(version = commit.version()),
         err
     )]
-    async fn commit_with_channel(
-        channel: &Channel,
-        commit: Commit,
-    ) -> KernelResult<CommitResponse> {
+    async fn commit_with_channel(channel: &Channel, commit: Commit) -> Result<CommitResponse> {
         let (commit_metadata, actions) = commit.try_into_parts(false)?;
         let version = commit_metadata.version();
         let published_commit_path = commit_metadata.published_commit_path()?;
@@ -111,7 +108,7 @@ impl FileSystemCommitter {
         channel: &Channel,
         actions: Vec<RelationRef>,
         commit_metadata: CommitMetadata,
-    ) -> KernelResult<CommitResponse> {
+    ) -> Result<CommitResponse> {
         let version = commit_metadata.version();
         let path = commit_metadata.published_commit_path()?;
         let result = write_commit_json_declarative_with_channel(channel, actions, path).await;
@@ -120,7 +117,7 @@ impl FileSystemCommitter {
 }
 
 impl Committer for FileSystemCommitter {
-    fn commit(&self, engine: &dyn Engine, commit: Commit) -> KernelResult<CommitResponse> {
+    fn commit(&self, engine: &dyn Engine, commit: Commit) -> Result<CommitResponse> {
         run_workflow_with_engine!(engine, |channel| Self::commit_with_channel(channel, commit))
     }
 
@@ -130,7 +127,7 @@ impl Committer for FileSystemCommitter {
         executor: &dyn ScopedPlanExecutor,
         actions: Box<dyn Iterator<Item = RelationRef> + '_>,
         commit_metadata: CommitMetadata,
-    ) -> KernelResult<CommitResponse> {
+    ) -> Result<CommitResponse> {
         let workflow = Self::commit_declarative_workflow(Vec::from_iter(actions), commit_metadata);
         drive_with_plan_executor(executor, workflow)
     }
@@ -141,11 +138,12 @@ impl Committer for FileSystemCommitter {
 
     /// The FileSystemCommitter should never be invoked to publish catalog commits. If it is,
     /// something has gone wrong upstream.
-    fn publish(&self, _engine: &dyn Engine, publish_metadata: PublishMetadata) -> KernelResult<()> {
+    fn publish(&self, _engine: &dyn Engine, publish_metadata: PublishMetadata) -> Result<()> {
         if !publish_metadata.commits_to_publish().is_empty() {
             return Err(KernelError::generic(
                 "The FilesystemCommitter does not support publishing catalog commits.",
-            ));
+            )
+            .into());
         }
         Ok(())
     }
@@ -173,7 +171,10 @@ mod tests {
     use crate::path::LogRoot;
     use crate::schema::schema_ref;
     use crate::transaction::UpdateTableOperation;
-    use crate::{EngineData, FilteredEngineData, create_row};
+    use crate::{
+        DeltaError, DeltaErrorCondition, EngineData, EngineError, EngineErrorCondition, Error,
+        FilteredEngineData, create_row,
+    };
 
     #[derive(Clone, Copy)]
     enum CommitStyle {
@@ -189,7 +190,7 @@ mod tests {
         style: CommitStyle,
         action: Box<dyn EngineData>,
         commit_metadata: CommitMetadata,
-    ) -> KernelResult<CommitResponse> {
+    ) -> Result<CommitResponse> {
         #[cfg(not(feature = "declarative-plans"))]
         let _ = storage;
         match style {
@@ -211,6 +212,38 @@ mod tests {
                     commit_metadata,
                 )
             }
+        }
+    }
+
+    #[rstest]
+    #[case::kernel(KernelError::FileAlreadyExists("nested".into()).into())]
+    #[case::engine(EngineError::new(
+        EngineErrorCondition::FileAlreadyExists { path: "nested".into() }, None,
+    ).into())]
+    #[case::delta(DeltaError::for_test(
+        DeltaErrorCondition::DeltaPathDoesNotExist, &["nested"], None,
+    ).unwrap().into())]
+    fn commit_preserves_action_failure(#[case] failure: Error) {
+        let engine = SyncEngine::new_with_store(Arc::new(InMemory::new()));
+        let metadata = CommitMetadata::new_unchecked(
+            Url::parse("memory:///").unwrap(),
+            1,
+            CommitType::PathBasedWrite,
+        )
+        .unwrap();
+        let origin = std::mem::discriminant(&failure);
+        let actions = Box::new(std::iter::once(Err(failure)));
+        let error = FileSystemCommitter
+            .commit(&engine, Commit::new(metadata, actions))
+            .unwrap_err();
+        assert_eq!(std::mem::discriminant(&error), origin);
+        assert!(error.to_string().contains("nested"));
+        if let Error::Engine(error) = error {
+            assert!(error.is_input_error());
+            assert!(matches!(
+                error.condition(),
+                EngineErrorCondition::FileAlreadyExists { .. }
+            ));
         }
     }
 
@@ -243,7 +276,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             err,
-            crate::KernelError::Generic(e) if e.contains("This table is catalog-managed and requires a catalog committer.")
+            Error::Kernel(KernelError::Generic(e)) if e.contains("This table is catalog-managed and requires a catalog committer.")
         ));
     }
 

@@ -10,7 +10,7 @@ use crate::plans::{Operation, PlanBuilder, PlanExecutor};
 use crate::schema::SchemaRef;
 use crate::{
     EngineData, FileDataReadResultIterator, FileMeta, FileSize, FilteredEngineData, JsonHandler,
-    KernelError, KernelResult, KernelResultIterator, PredicateRef,
+    KernelError, KernelResult, PredicateRef, Result, ResultIterator,
 };
 
 /// A [`JsonHandler`] that delegates to a [`PlanExecutor`].
@@ -62,14 +62,15 @@ impl JsonHandler for PlanBasedJsonHandler {
     fn write_json_file(
         &self,
         path: &Url,
-        data: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
+        data: Box<dyn ResultIterator<FilteredEngineData> + '_>,
         overwrite: bool,
-    ) -> KernelResult<FileSize> {
+    ) -> Result<FileSize> {
         let Some(fallback) = &self.fallback else {
-            return Err(KernelError::unsupported(
+            return Err(crate::EngineError::from_legacy(KernelError::unsupported(
                 "PlanBasedJsonHandler does not support write_json_file yet, and no fallback \
                  handler is configured",
-            ));
+            ))
+            .into());
         };
         trace!(%path, "PlanBasedJsonHandler delegating write_json_file to fallback handler");
         fallback.write_json_file(path, data, overwrite)

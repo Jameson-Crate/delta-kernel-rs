@@ -49,7 +49,7 @@ impl CheckpointManifestReader {
         manifest: &ParsedLogPath,
         log_root: Url,
         read_schema: SchemaRef,
-    ) -> KernelResult<Self> {
+    ) -> crate::Result<Self> {
         let manifest_file = manifest.location.clone();
         let workflow =
             workflow!(|channel| Self::try_new_generator(channel, manifest, log_root, read_schema));
@@ -64,7 +64,7 @@ impl CheckpointManifestReader {
         manifest: &ParsedLogPath,
         log_root: Url,
         read_schema: SchemaRef,
-    ) -> KernelResult<
+    ) -> crate::Result<
         impl KernelResultGenerator<ActionsBatch, KernelResult<Vec<FileMeta>>> + 'static + use<>,
     > {
         let actions = match manifest.extension.as_str() {
@@ -83,7 +83,8 @@ impl CheckpointManifestReader {
             extension => {
                 return Err(KernelError::generic(format!(
                     "Unsupported checkpoint extension: {extension}",
-                )));
+                ))
+                .into());
             }
         };
 
@@ -131,9 +132,9 @@ impl<A> CheckpointManifestState<A> {
 
 impl<G> CheckpointManifestState<G>
 where
-    G: BoundGenerator<Item = KernelResult<ActionsBatch>, Output = ()> + Unpin,
+    G: BoundGenerator<Item = crate::Result<ActionsBatch>, Output = ()> + Unpin,
 {
-    async fn next(&mut self) -> KernelResult<Option<KernelResult<ActionsBatch>>> {
+    async fn next(&mut self) -> crate::Result<Option<crate::Result<ActionsBatch>>> {
         let Some(result) = self.actions.next().await? else {
             return Ok(None);
         };
@@ -150,7 +151,7 @@ impl<A: KernelResultGenerator<ActionsBatch>> CheckpointManifestState<A> {
         self,
         channel: &'a Channel,
     ) -> CheckpointManifestState<
-        impl BoundGenerator<Item = KernelResult<ActionsBatch>, Output = ()> + Unpin + 'a,
+        impl BoundGenerator<Item = crate::Result<ActionsBatch>, Output = ()> + Unpin + 'a,
     >
     where
         A: 'a,
@@ -164,7 +165,7 @@ impl<A: KernelResultGenerator<ActionsBatch>> CheckpointManifestState<A> {
 }
 
 impl Iterator for CheckpointManifestReader {
-    type Item = KernelResult<ActionsBatch>;
+    type Item = crate::Result<ActionsBatch>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.0.next()
@@ -183,7 +184,7 @@ mod tests {
     use crate::engine::arrow_data::EngineDataArrowExt as _;
     use crate::schema::schema_ref;
     use crate::unit_test_utils::{assert_result_error_with_message, load_test_table};
-    use crate::{KernelResult, Result, SnapshotRef};
+    use crate::{Result, SnapshotRef};
 
     /// Helper function to test manifest phase with expected add paths and sidecars
     fn verify_manifest_phase(
@@ -191,7 +192,7 @@ mod tests {
         snapshot: SnapshotRef,
         expected_add_paths: &[&str],
         expected_sidecars: &[&str],
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         let log_segment = snapshot.log_segment();
         let log_root = log_segment.log_root.clone();
         assert_eq!(log_segment.listed.checkpoint_parts.len(), 1);

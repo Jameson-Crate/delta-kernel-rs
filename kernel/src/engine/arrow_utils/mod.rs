@@ -1646,13 +1646,34 @@ impl Encoder for NullMapPlaceholderEncoder {
 pub(crate) fn to_json_bytes(
     data: impl KernelResultIterator<FilteredEngineData>,
 ) -> KernelResult<Vec<u8>> {
+    encode_json(data, std::convert::identity)
+}
+
+/// Serialize write input, forwarding input errors and attributing encoder failures to the engine.
+#[internal_api]
+pub(crate) fn encode_json_write(
+    data: impl crate::ResultIterator<FilteredEngineData>,
+) -> crate::Result<Vec<u8>> {
+    encode_json(data, |error| crate::EngineError::from_legacy(error).into())
+}
+
+fn encode_json<E>(
+    data: impl Iterator<Item = KernelResult<FilteredEngineData, E>>,
+    encode_error: impl Fn(KernelError) -> E,
+) -> KernelResult<Vec<u8>, E> {
     let builder = WriterBuilder::new().with_encoder_factory(Arc::new(NullValueMapEncoderFactory));
     let mut writer = builder.build::<_, LineDelimited>(Vec::new());
     for chunk in data {
-        let batch = filter_to_record_batch(chunk?)?;
-        writer.write(&batch)?;
+        let batch = filter_to_record_batch(chunk?).map_err(&encode_error)?;
+        writer
+            .write(&batch)
+            .map_err(KernelError::from)
+            .map_err(&encode_error)?;
     }
-    writer.finish()?;
+    writer
+        .finish()
+        .map_err(KernelError::from)
+        .map_err(encode_error)?;
     Ok(writer.into_inner())
 }
 

@@ -423,8 +423,11 @@ impl<Mode> SnapshotBuilder<Mode> {
                     metric_context.clone(),
                 )
                 .await
-                .map_err(|error| {
-                    classify_log_segment_error(&table_root, effective_version, error)
+                .map_err(|error| match error {
+                    crate::Error::Kernel(error) => {
+                        classify_log_segment_error(&table_root, effective_version, error)
+                    }
+                    other => other,
                 })?;
                 Snapshot::try_new_from_log_segment_with_channel(
                     table_url,
@@ -625,7 +628,7 @@ pub(super) mod tests {
     pub(in crate::snapshot) fn scan_paths(
         snapshot: SnapshotRef,
         engine: &dyn Engine,
-    ) -> KernelResult<Vec<String>> {
+    ) -> crate::Result<Vec<String>> {
         let scan = snapshot.scan_builder().build()?;
         let mut paths = Vec::new();
         for batch in scan.scan_metadata(engine)? {
@@ -2286,7 +2289,7 @@ pub(super) mod tests {
                 );
             } else {
                 assert!(
-                    matches!(error, Error::Kernel(KernelError::FileNotFound(_))),
+                    matches!(&error, Error::Engine(e) if matches!(e.condition(), crate::EngineErrorCondition::FileNotFound { .. })),
                     "{error}"
                 );
             }

@@ -59,14 +59,15 @@ fn normalized_metadata_batch(
     Ok(RecordBatch::try_from_iter(columns)?)
 }
 
-fn imperative_metadata(scan: Scan, engine: &dyn Engine) -> KernelResult<Vec<RecordBatch>> {
+fn imperative_metadata(scan: Scan, engine: &dyn Engine) -> Result<Vec<RecordBatch>> {
     let mut batches = vec![];
     for metadata in scan.scan_metadata(engine)? {
         let (data, selection) = metadata?.scan_files.into_parts();
         let batch = filter_record_batch(
             &data.try_into_record_batch()?,
             &BooleanArray::from(selection),
-        )?;
+        )
+        .map_err(KernelError::from)?;
         if batch.num_rows() == 0 {
             continue;
         }
@@ -95,14 +96,15 @@ fn imperative_metadata(scan: Scan, engine: &dyn Engine) -> KernelResult<Vec<Reco
     Ok(batches)
 }
 
-pub(super) fn declarative_metadata(
-    scan: &Scan,
-    engine: &dyn Engine,
-) -> KernelResult<Vec<RecordBatch>> {
+pub(super) fn declarative_metadata(scan: &Scan, engine: &dyn Engine) -> Result<Vec<RecordBatch>> {
     let Some(plan) = scan.declarative_metadata_scan_plan(engine)? else {
         return Ok(vec![]);
     };
-    let output_schema: ArrowSchema = plan.schema.as_ref().try_into_arrow()?;
+    let output_schema: ArrowSchema = plan
+        .schema
+        .as_ref()
+        .try_into_arrow()
+        .map_err(KernelError::from)?;
     let batches = engine
         .plan_executor()
         .unwrap()
@@ -1286,7 +1288,10 @@ fn test_declarative_metadata_scan_plan_no_executor_returns_unsupported() -> Resu
         .declarative_metadata_scan_plan(&no_plan_engine)
         .unwrap_err();
 
-    assert!(matches!(err, KernelError::Unsupported(_)));
+    assert!(matches!(
+        err,
+        crate::Error::Kernel(KernelError::Unsupported(_))
+    ));
 
     let scan = snapshot
         .scan_builder()

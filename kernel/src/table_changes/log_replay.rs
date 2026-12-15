@@ -33,8 +33,8 @@ use crate::table_configuration::TableConfiguration;
 use crate::table_features::{Operation, TableFeature, format_features};
 use crate::utils::require;
 #[cfg(test)]
-use crate::{Engine, KernelResultIterator};
-use crate::{EngineData, KernelError, KernelResult, PredicateRef, RowVisitor};
+use crate::{Engine, ResultIterator};
+use crate::{EngineData, KernelError, KernelResult, PredicateRef, Result, RowVisitor};
 
 #[cfg(test)]
 mod tests;
@@ -66,7 +66,7 @@ pub(crate) fn table_changes_action_iter<'a, I>(
     commit_files: I,
     table_schema: SchemaRef,
     physical_predicate: Option<(PredicateRef, SchemaRef)>,
-) -> KernelResult<impl KernelResultIterator<TableChangesScanMetadata> + 'a + use<'a, I>>
+) -> Result<impl ResultIterator<TableChangesScanMetadata> + 'a + use<'a, I>>
 where
     I: IntoIterator<Item = ParsedLogPath>,
     I::IntoIter: Send + 'a,
@@ -89,7 +89,7 @@ pub(super) async fn table_changes_action_iter_with_channel<'a, I>(
     commit_files: I,
     table_schema: SchemaRef,
     physical_predicate: Option<(PredicateRef, SchemaRef)>,
-) -> KernelResult<impl KernelResultGenerator<TableChangesScanMetadata> + 'a + use<'a, I>>
+) -> Result<impl KernelResultGenerator<TableChangesScanMetadata> + 'a + use<'a, I>>
 where
     I: IntoIterator<Item = ParsedLogPath>,
     I::IntoIter: Send + 'a,
@@ -119,7 +119,7 @@ pub(crate) fn table_changes_action_iter_with_mode<'a, I>(
     table_schema: SchemaRef,
     physical_predicate: Option<(PredicateRef, SchemaRef)>,
     mode: CdfMode,
-) -> KernelResult<impl KernelResultIterator<TableChangesScanMetadata> + 'a + use<'a, I>>
+) -> Result<impl ResultIterator<TableChangesScanMetadata> + 'a + use<'a, I>>
 where
     I: IntoIterator<Item = ParsedLogPath>,
     I::IntoIter: Send + 'a,
@@ -143,7 +143,7 @@ pub(super) async fn table_changes_action_iter_with_mode_with_channel<'a, I>(
     table_schema: SchemaRef,
     physical_predicate: Option<(PredicateRef, SchemaRef)>,
     mode: CdfMode,
-) -> KernelResult<impl KernelResultGenerator<TableChangesScanMetadata> + 'a + use<'a, I>>
+) -> Result<impl KernelResultGenerator<TableChangesScanMetadata> + 'a + use<'a, I>>
 where
     I: Iterator<Item = ParsedLogPath> + Send + 'a,
 {
@@ -255,7 +255,7 @@ impl LogReplayScanner {
         commit_file: ParsedLogPath,
         table_schema: &SchemaRef,
         mode: CdfMode,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_engine!(engine, |channel| {
             Self::try_new_with_channel(
                 channel,
@@ -273,7 +273,7 @@ impl LogReplayScanner {
         commit_file: ParsedLogPath,
         table_schema: &SchemaRef,
         mode: CdfMode,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let visitor_schema = PreparePhaseVisitor::schema();
 
         // Note: We do not perform data skipping yet because we need to visit all add and
@@ -331,6 +331,7 @@ impl LogReplayScanner {
                         &schema,
                         commit_file.version
                     )
+                    .into()
                 );
             }
 
@@ -364,7 +365,7 @@ impl LogReplayScanner {
             if has_metadata_update {
                 require!(
                     table_configuration.is_feature_enabled(&mode.required_feature()),
-                    mode.feature_disabled_error(commit_file.version)
+                    mode.feature_disabled_error(commit_file.version).into()
                 );
             }
 
@@ -391,7 +392,8 @@ impl LogReplayScanner {
                 return Err(KernelError::generic(format!(
                     "In-commit timestamp is enabled but not found in commit at version {}",
                     commit_file.version
-                )));
+                ))
+                .into());
             };
             in_commit_timestamp
         } else {
@@ -422,7 +424,7 @@ impl LogReplayScanner {
         self,
         channel: &Channel,
         filter: Option<Arc<DataSkippingFilter>>,
-    ) -> KernelResult<impl KernelResultGenerator<TableChangesScanMetadata> + 'static + use<>> {
+    ) -> Result<impl KernelResultGenerator<TableChangesScanMetadata> + 'static + use<>> {
         let Self {
             has_cdc_action,
             remove_dvs,

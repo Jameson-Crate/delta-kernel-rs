@@ -11,7 +11,8 @@ use crate::engine::sync::SyncEngine;
 use crate::{
     CancellationTokenRef, Engine, EngineData, FileDataReadResultIterator, FileMeta, FileSize,
     FileSlice, FilteredEngineData, JsonHandler, KernelError, KernelResult, KernelResultIterator,
-    ParquetFooter, ParquetHandler, ParquetMultiFileWrite, PredicateRef, SchemaRef, StorageHandler,
+    ParquetFooter, ParquetHandler, ParquetMultiFileWrite, PredicateRef, Result, ResultIterator,
+    SchemaRef, StorageHandler,
 };
 
 /// Read boundary observed by the recording handlers.
@@ -194,9 +195,9 @@ impl JsonHandler for RecordingReads {
     fn write_json_file(
         &self,
         path: &Url,
-        data: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
+        data: Box<dyn ResultIterator<FilteredEngineData> + '_>,
         overwrite: bool,
-    ) -> KernelResult<FileSize> {
+    ) -> Result<FileSize> {
         self.inner
             .json_handler()
             .write_json_file(path, data, overwrite)
@@ -242,8 +243,8 @@ impl ParquetHandler for RecordingReads {
     fn write_parquet_file(
         &self,
         location: Url,
-        data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<FileSize> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<FileSize> {
         self.inner
             .parquet_handler()
             .write_parquet_file(location, data)
@@ -252,8 +253,8 @@ impl ParquetHandler for RecordingReads {
     fn write_parquet_files(
         &self,
         write: ParquetMultiFileWrite,
-        data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<Vec<(Url, FileSize)>> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<Vec<(Url, FileSize)>> {
         self.inner
             .parquet_handler()
             .write_parquet_files(write, data)

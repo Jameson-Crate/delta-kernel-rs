@@ -28,9 +28,7 @@ use crate::object_store::path::Path;
 use crate::parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use crate::schema::{DataType, StructType, schema};
 use crate::unit_test_utils::Action;
-use crate::{
-    Engine, EngineData, KernelError, KernelResult, ParquetMultiFileWrite, Result, Snapshot,
-};
+use crate::{Engine, EngineData, KernelError, ParquetMultiFileWrite, Result, Snapshot};
 
 struct CheckpointParts {
     sidecar_files: Vec<Url>,
@@ -44,7 +42,7 @@ fn generate_checkpoint_parts(
     writer: &CheckpointWriter,
     engine: &dyn Engine,
     file_actions_per_sidecar_hint: usize,
-) -> KernelResult<CheckpointParts> {
+) -> crate::Result<CheckpointParts> {
     run_workflow_with_engine!(engine, |channel| {
         generate_checkpoint_parts_impl(writer, channel, file_actions_per_sidecar_hint)
     })
@@ -54,14 +52,19 @@ async fn generate_checkpoint_parts_impl(
     writer: &CheckpointWriter,
     channel: &Channel,
     file_actions_per_sidecar_hint: usize,
-) -> KernelResult<CheckpointParts> {
+) -> crate::Result<CheckpointParts> {
     let (actions, output_schema) = writer.checkpoint_data_impl(channel).await?;
     let (data_iter, iter_state) = ActionReconciliationState::with_shared_state(actions);
 
     let splitter = SidecarSplitter::new_with_channel(channel, output_schema).await?;
     let non_file_batches = splitter.non_file_action_batches();
 
-    let directory = writer.snapshot.log_segment().log_root.join("_sidecars/")?;
+    let directory = writer
+        .snapshot
+        .log_segment()
+        .log_root
+        .join("_sidecars/")
+        .map_err(KernelError::from)?;
     let write = ParquetMultiFileWrite::new(
         directory,
         "sidecar_",

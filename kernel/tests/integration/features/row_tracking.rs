@@ -118,7 +118,7 @@ async fn write_data_to_table(
     }
 
     // Commit the transaction
-    Ok(txn.commit(engine.as_ref(), &FileSystemCommitter)?)
+    txn.commit(engine.as_ref(), &FileSystemCommitter)
 }
 
 /// Helper function to create a row-tracking table with a single `number: INTEGER` column.
@@ -971,14 +971,14 @@ async fn test_no_row_tracking_fields_without_feature() -> delta_kernel::Result<(
 fn read_row_id_scan(
     snapshot: Arc<Snapshot>,
     engine: Arc<dyn delta_kernel::Engine>,
-) -> KernelResult<Vec<RecordBatch>> {
+) -> delta_kernel::Result<Vec<RecordBatch>> {
     read_row_tracking_scan(snapshot, engine, [MetadataColumnSpec::RowId])
 }
 
 fn read_row_commit_version_scan(
     snapshot: Arc<Snapshot>,
     engine: Arc<dyn delta_kernel::Engine>,
-) -> KernelResult<Vec<RecordBatch>> {
+) -> delta_kernel::Result<Vec<RecordBatch>> {
     read_row_tracking_scan(snapshot, engine, [MetadataColumnSpec::RowCommitVersion])
 }
 
@@ -1684,7 +1684,7 @@ async fn test_read_row_ids_after_log_compaction() -> delta_kernel::Result<()> {
     let compaction_path = writer.compaction_path().clone();
     let batches = writer
         .compaction_data(engine.as_ref())?
-        .collect::<KernelResult<Vec<_>>>()?;
+        .collect::<delta_kernel::Result<Vec<_>>>()?;
 
     let json_bytes = to_json_bytes(batches.into_iter().map(Ok))?;
     store

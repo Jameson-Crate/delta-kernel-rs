@@ -57,7 +57,7 @@ use crate::schema::{
     ArrayType, ColumnNamesAndTypes, DataType, MapType, MetadataColumnSpec, SchemaRef, StructField,
     StructType, ToSchema as _,
 };
-use crate::{Engine, FileMeta, KernelError, KernelResult, KernelResultIterator};
+use crate::{Engine, FileMeta, KernelError, KernelResult, Result, ResultIterator};
 
 /// Reads the `Add` actions for every live data file in an AMT checkpoint's content tree.
 ///
@@ -69,7 +69,7 @@ use crate::{Engine, FileMeta, KernelError, KernelResult, KernelResultIterator};
 /// - `checkpoint`: the AMT `checkpoint` action whose content tree to read.
 /// - `ctx`: the per-read values the entries cannot supply (see [`ReadContext`]).
 /// - `cancellation_token`: when cancelled, stops the manifest reads with
-///   [`KernelError::Cancelled`].
+///   [`crate::EngineErrorCondition::Cancelled`].
 ///
 /// # Returns
 /// An iterator of `Add`-action batches (schema [`LOG_ADD_SCHEMA`]) whose selection vectors keep
@@ -84,7 +84,7 @@ pub(crate) fn read_add_actions_from_amt(
     checkpoint: &CheckpointAction,
     ctx: &ReadContext,
     cancellation_token: Option<&CancellationTokenRef>,
-) -> KernelResult<Box<dyn KernelResultIterator<FilteredEngineData>>> {
+) -> Result<Box<dyn ResultIterator<FilteredEngineData>>> {
     let scoped_engine =
         cancellation_token.map(|token| CancellableEngine::new(engine, token.clone()));
     let engine = scoped_engine
@@ -100,7 +100,7 @@ pub(crate) async fn read_add_actions_from_amt_generator(
     channel: &Channel,
     checkpoint: &CheckpointAction,
     ctx: &ReadContext,
-) -> KernelResult<impl KernelResultGenerator<FilteredEngineData> + 'static + use<>> {
+) -> Result<impl KernelResultGenerator<FilteredEngineData> + 'static + use<>> {
     let table_root = &ctx.table_root;
     let root = checkpoint.root_filemeta(table_root)?;
     let schemas = ManifestReadSchema::new();
@@ -356,7 +356,7 @@ impl EntryConverter {
         channel: &Channel,
         entries: &dyn EngineData,
         removed: RemovedEntries<'_>,
-    ) -> KernelResult<FilteredEngineData> {
+    ) -> Result<FilteredEngineData> {
         let mut visitor = AddSelectionVisitor {
             removed,
             selection: Vec::new(),
@@ -370,7 +370,7 @@ impl EntryConverter {
         let actions = channel
             .evaluate_expression(&self.evaluator, augmented)
             .await?;
-        FilteredEngineData::try_new(actions, visitor.selection)
+        Ok(FilteredEngineData::try_new(actions, visitor.selection)?)
     }
 
     #[cfg(test)]
@@ -379,7 +379,7 @@ impl EntryConverter {
         engine: &dyn Engine,
         entries: &dyn EngineData,
         removed: RemovedEntries<'_>,
-    ) -> KernelResult<FilteredEngineData> {
+    ) -> Result<FilteredEngineData> {
         run_workflow_with_engine!(engine, |channel| {
             self.convert_with_channel(channel, entries, removed)
         })
@@ -397,7 +397,7 @@ impl EntryConverter {
 async fn make_root_entry_converter_with_channel(
     channel: &Channel,
     ctx: &ReadContext,
-) -> KernelResult<EntryConverter> {
+) -> Result<EntryConverter> {
     make_entry_converter_with_channel(
         channel,
         ctx,
@@ -408,10 +408,7 @@ async fn make_root_entry_converter_with_channel(
 }
 
 #[cfg(test)]
-fn make_root_entry_converter(
-    engine: &dyn Engine,
-    ctx: &ReadContext,
-) -> KernelResult<EntryConverter> {
+fn make_root_entry_converter(engine: &dyn Engine, ctx: &ReadContext) -> Result<EntryConverter> {
     run_workflow_with_engine!(engine, |channel| {
         make_root_entry_converter_with_channel(channel, ctx)
     })
@@ -447,7 +444,7 @@ impl LeafReadContext {
         parent: &TrackingInfo,
         manifest_dv: Option<MumblingBitmap>,
         ctx: &ReadContext,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         // Root entries always carry explicit tracking values since nothing above them can be
         // inherited from, so a null here is a malformed root rather than a value to inherit.
         let require = |value: Option<i64>, field: &str| {
@@ -485,7 +482,7 @@ impl LeafReadContext {
         parent: &TrackingInfo,
         manifest_dv: Option<MumblingBitmap>,
         ctx: &ReadContext,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_engine!(engine, |channel| {
             Self::new_with_channel(channel, parent, manifest_dv, ctx)
         })
@@ -507,7 +504,7 @@ impl LeafReadContext {
         &mut self,
         channel: &Channel,
         entries: &dyn EngineData,
-    ) -> KernelResult<FilteredEngineData> {
+    ) -> Result<FilteredEngineData> {
         let mask = removed_mask(self.manifest_dv.as_ref(), self.next_position, entries.len());
         let removed = RemovedEntries::new(&mask);
         // Only update `self` once the whole batch succeeds, so a failed batch leaves the cursor
@@ -534,7 +531,7 @@ impl LeafReadContext {
         &mut self,
         engine: &dyn Engine,
         entries: &dyn EngineData,
-    ) -> KernelResult<FilteredEngineData> {
+    ) -> Result<FilteredEngineData> {
         run_workflow_with_engine!(engine, |channel| {
             self.convert_leaf_entries_to_add_actions_with_channel(channel, entries)
         })
@@ -584,7 +581,7 @@ fn tracking_start(getters: &[&dyn GetData<'_>]) -> usize {
 }
 
 type LeafBatchGenerator =
-    Box<dyn Generator<Request, Item = KernelResult<Box<dyn EngineData>>, Output = ()>>;
+    Box<dyn Generator<Request, Item = Result<Box<dyn EngineData>>, Output = ()>>;
 
 /// Generator of `Add`-action batches for all live leaf manifests, read in a single request. The
 /// engine is expected to return each leaf's batches together and in request order, each tagged
@@ -611,13 +608,14 @@ impl LeafToAddActions {
         leaves: Vec<LeafRef>,
         read_schema: SchemaRef,
         ctx: &ReadContext,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let mut seen = HashSet::new();
         if let Some(dup) = leaves.iter().find(|l| !seen.insert(&l.file_meta.location)) {
             return Err(KernelError::invalid_checkpoint(format!(
                 "AMT root manifest references leaf manifest '{}' more than once",
                 dup.file_meta.location
-            )));
+            ))
+            .into());
         }
         let mut pending = VecDeque::with_capacity(leaves.len());
         let mut files = Vec::with_capacity(leaves.len());
@@ -633,8 +631,8 @@ impl LeafToAddActions {
             )
             .await
             .map_err(|e| match e {
-                KernelError::MissingData(msg) => {
-                    KernelError::missing_data(format!("{msg} (leaf manifest '{location}')"))
+                crate::Error::Kernel(KernelError::MissingData(msg)) => {
+                    KernelError::missing_data(format!("{msg} (leaf manifest '{location}')")).into()
                 }
                 e => e,
             })?;
@@ -670,7 +668,7 @@ impl<G: KernelResultGenerator<Box<dyn EngineData>>> LeafToAddActions<G> {
         self,
         channel: &'a Channel,
     ) -> LeafToAddActions<
-        impl BoundGenerator<Item = KernelResult<Box<dyn EngineData>>, Output = ()> + Unpin + 'a,
+        impl BoundGenerator<Item = Result<Box<dyn EngineData>>, Output = ()> + Unpin + 'a,
     >
     where
         G: 'a,
@@ -689,7 +687,7 @@ impl<G> LeafToAddActions<G> {
         &mut self,
         channel: &Channel,
         batch: &dyn EngineData,
-    ) -> KernelResult<FilteredEngineData> {
+    ) -> Result<FilteredEngineData> {
         let file = file_path_of(batch)?;
         while self
             .pending
@@ -705,7 +703,8 @@ impl<G> LeafToAddActions<G> {
         let Some((_, context)) = self.pending.front_mut() else {
             return Err(KernelError::internal_error(format!(
                 "AMT leaf manifest batch from '{file}' matches no remaining leaf manifest"
-            )));
+            ))
+            .into());
         };
         // TODO(#3263): leaf batches also carry the `_file` and `_row_index` metadata columns, which
         // the leaf converter's input schema does not declare.
@@ -717,12 +716,12 @@ impl<G> LeafToAddActions<G> {
 
 impl<G> LeafToAddActions<G>
 where
-    G: BoundGenerator<Item = KernelResult<Box<dyn EngineData>>, Output = ()> + Unpin,
+    G: BoundGenerator<Item = Result<Box<dyn EngineData>>, Output = ()> + Unpin,
 {
     async fn next_with_channel(
         &mut self,
         channel: &Channel,
-    ) -> KernelResult<Option<KernelResult<FilteredEngineData>>> {
+    ) -> Result<Option<Result<FilteredEngineData>>> {
         loop {
             let Some(batches) = self.batches.as_mut() else {
                 return Ok(None);
@@ -734,7 +733,7 @@ where
                     .pending
                     .drain(..)
                     .try_for_each(|(location, context)| context.finish(&location));
-                return Ok(result.err().map(Err));
+                return Ok(result.err().map(|e| Err(e.into())));
             };
             let result = match batch {
                 // An empty batch carries no `_file` to group by, and no actions.
@@ -760,7 +759,7 @@ impl<G: Send> LeafToAddActions<G> {
         &mut self,
         engine: &dyn Engine,
         batch: &dyn EngineData,
-    ) -> KernelResult<FilteredEngineData> {
+    ) -> Result<FilteredEngineData> {
         run_workflow_with_engine!(engine, |channel| {
             self.convert_to_add_actions_with_channel(channel, batch)
         })
@@ -818,7 +817,7 @@ async fn make_entry_converter_with_channel(
     ctx: &ReadContext,
     sources: &AddFieldSources,
     input_schema: SchemaRef,
-) -> KernelResult<EntryConverter> {
+) -> Result<EntryConverter> {
     let output_type = DataType::from(LOG_ADD_SCHEMA.as_ref().clone());
     let expr = build_entry_to_add_expression(ctx, sources)?;
     let evaluated_schema = StructType::new_unchecked(
@@ -1334,12 +1333,12 @@ mod tests {
         engine: &dyn Engine,
         entries: &dyn EngineData,
         ctx: &ReadContext,
-    ) -> KernelResult<FilteredEngineData> {
+    ) -> crate::Result<FilteredEngineData> {
         make_root_entry_converter(engine, ctx)?.convert(engine, entries, RemovedEntries::default())
     }
 
     /// Runs the read path over `entries`.
-    fn convert(entries: &[ContentTreeNodeEntry]) -> KernelResult<FilteredEngineData> {
+    fn convert(entries: &[ContentTreeNodeEntry]) -> crate::Result<FilteredEngineData> {
         let engine = SyncEngine::new();
         convert_root_entries_to_add_actions(
             &engine,
@@ -1354,7 +1353,7 @@ mod tests {
     }
 
     /// Runs the read path over a single already-encoded entry row.
-    fn convert_struct(entry: StructData) -> KernelResult<FilteredEngineData> {
+    fn convert_struct(entry: StructData) -> crate::Result<FilteredEngineData> {
         let engine = SyncEngine::new();
         convert_root_entries_to_add_actions(
             &engine,
@@ -1645,8 +1644,8 @@ mod tests {
         fn write_parquet_file(
             &self,
             location: Url,
-            data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-        ) -> KernelResult<FileSize> {
+            data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+        ) -> Result<FileSize> {
             self.inner.write_parquet_file(location, data)
         }
     }
@@ -1705,9 +1704,9 @@ mod tests {
     fn read_tree(
         engine: &dyn Engine,
         checkpoint: &CheckpointAction,
-    ) -> KernelResult<Vec<RecordBatch>> {
+    ) -> crate::Result<Vec<RecordBatch>> {
         read_add_actions_from_amt(engine, checkpoint, &read_ctx(), None)?
-            .map(|batch| filtered_to_batch(batch?).try_into_record_batch())
+            .map(|batch| Ok(filtered_to_batch(batch?).try_into_record_batch()?))
             .collect()
     }
 
@@ -2259,14 +2258,18 @@ mod tests {
         };
 
         let cancelled = Arc::new(TestCancellationToken::cancelled());
-        assert!(matches!(read(cancelled), Err(KernelError::Cancelled)));
+        assert!(
+            matches!(read(cancelled), Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled))
+        );
 
         let token = Arc::new(TestCancellationToken::default());
         let mut batches = read(token.clone()).unwrap();
         token.cancel();
         // The root manifest is read eagerly, so only the leaf read is stopped.
         assert!(batches.next().unwrap().is_ok());
-        assert!(matches!(batches.next(), Some(Err(KernelError::Cancelled))));
+        assert!(
+            matches!(batches.next(), Some(Err(crate::Error::Engine(ref e))) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled))
+        );
     }
 
     #[test]

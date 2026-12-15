@@ -92,7 +92,12 @@ impl StorageHandler for SyncStorageHandler {
     }
 
     fn put(&self, path: &Url, data: Bytes, overwrite: bool) -> KernelResult<()> {
-        put_bytes(self.store.as_ref(), path, data, overwrite)
+        put_bytes(self.store.as_ref(), path, data, overwrite).map_err(|error| match error {
+            KernelError::ObjectStore(crate::object_store::Error::AlreadyExists { .. }) => {
+                KernelError::FileAlreadyExists(path.to_string())
+            }
+            other => other,
+        })
     }
 
     fn copy_atomic(&self, _src: &Url, _dest: &Url) -> KernelResult<()> {

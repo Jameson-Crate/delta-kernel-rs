@@ -239,8 +239,8 @@ use delta_kernel::transaction::{
 use delta_kernel::{
     CancellationToken, CancellationTokenRef, CancelledFuture, Engine, EngineData,
     FileDataReadResultIterator, FileMeta, FileSize, FilteredEngineData, JsonHandler, KernelError,
-    KernelResult, KernelResultIterator, LogPath, ParquetFooter, ParquetHandler,
-    ParquetMultiFileWrite, PredicateRef, Snapshot, try_parse_uri,
+    KernelResult, LogPath, ParquetFooter, ParquetHandler, ParquetMultiFileWrite, PredicateRef,
+    ResultIterator, Snapshot, try_parse_uri,
 };
 // Re-export `delta_kernel_default_engine` so kernel's integration tests can access it without
 // taking a direct dev-dep on the new crate (which would create a cycle via this crate).
@@ -1216,11 +1216,11 @@ pub async fn setup_test_tables(
     ])
 }
 
-pub fn read_scan(scan: &Scan, engine: Arc<dyn Engine>) -> KernelResult<Vec<RecordBatch>> {
+pub fn read_scan(scan: &Scan, engine: Arc<dyn Engine>) -> delta_kernel::Result<Vec<RecordBatch>> {
     let scan_results = scan.execute(engine)?;
     scan_results
-        .map(EngineDataArrowExt::try_into_record_batch)
-        .try_collect()
+        .map(|batch| Ok(batch?.try_into_record_batch()?))
+        .collect()
 }
 
 pub fn test_read(
@@ -1260,7 +1260,7 @@ pub async fn insert_data<E: TaskExecutor>(
     snapshot: Arc<Snapshot>,
     engine: &Arc<DefaultEngine<E>>,
     columns: Vec<ArrayRef>,
-) -> KernelResult<CommitResult> {
+) -> delta_kernel::Result<CommitResult> {
     insert_data_with(
         snapshot,
         engine,
@@ -1284,8 +1284,9 @@ pub async fn insert_data_with<E: TaskExecutor>(
     operation: &str,
     data_change: bool,
     is_blind_append: bool,
-) -> KernelResult<CommitResult> {
-    let arrow_schema = TryFromKernel::try_from_kernel(snapshot.schema().as_ref())?;
+) -> delta_kernel::Result<CommitResult> {
+    let arrow_schema =
+        TryFromKernel::try_from_kernel(snapshot.schema().as_ref()).map_err(KernelError::from)?;
     let batch = RecordBatch::try_new(Arc::new(arrow_schema), columns)
         .map_err(|e| delta_kernel::KernelError::generic(e.to_string()))?;
     let operation = match operation {
@@ -1320,7 +1321,7 @@ pub async fn insert_data_with<E: TaskExecutor>(
 pub fn begin_transaction(
     snapshot: Arc<Snapshot>,
     engine: &dyn Engine,
-) -> KernelResult<Transaction> {
+) -> delta_kernel::Result<Transaction> {
     begin_transaction_with(
         snapshot,
         engine,
@@ -1343,7 +1344,7 @@ pub fn begin_transaction_with(
     engine_info: impl Into<String>,
     data_change: bool,
     configure: impl FnOnce(UpdateTableTransactionBuilder) -> UpdateTableTransactionBuilder,
-) -> KernelResult<Transaction> {
+) -> delta_kernel::Result<Transaction> {
     configure(snapshot.update_table(operation, engine_info, data_change)).build(engine)
 }
 
@@ -1352,7 +1353,7 @@ pub fn begin_transaction_with(
 pub struct TestCatalogCommitter;
 
 impl Committer for TestCatalogCommitter {
-    fn commit(&self, engine: &dyn Engine, commit: Commit) -> KernelResult<CommitResponse> {
+    fn commit(&self, engine: &dyn Engine, commit: Commit) -> delta_kernel::Result<CommitResponse> {
         let (commit_metadata, actions) = commit.try_into_engine_parts(engine, true)?;
         let path = commit_metadata.published_commit_path()?;
         let written_size = engine
@@ -1367,7 +1368,7 @@ impl Committer for TestCatalogCommitter {
         true
     }
 
-    fn publish(&self, _: &dyn Engine, _: PublishMetadata) -> KernelResult<()> {
+    fn publish(&self, _: &dyn Engine, _: PublishMetadata) -> delta_kernel::Result<()> {
         Ok(())
     }
 }
@@ -1404,14 +1405,14 @@ pub fn load_and_begin_transaction_with(
     configure: impl FnOnce(UpdateTableTransactionBuilder) -> UpdateTableTransactionBuilder,
 ) -> delta_kernel::Result<Transaction> {
     let snapshot = Snapshot::builder_for(table_url).build(engine)?;
-    Ok(begin_transaction_with(
+    begin_transaction_with(
         snapshot,
         engine,
         operation,
         engine_info,
         data_change,
         configure,
-    )?)
+    )
 }
 
 // Helper function to set json values in a serde_json Values
@@ -1776,7 +1777,7 @@ pub async fn write_batch_to_table(
     engine: &DefaultEngine<impl delta_kernel_default_engine::executor::TaskExecutor>,
     data: RecordBatch,
     partition_values: HashMap<String, Scalar>,
-) -> KernelResult<Arc<Snapshot>> {
+) -> delta_kernel::Result<Arc<Snapshot>> {
     let mut txn = snapshot
         .clone()
         .update_table(UpdateTableOperation::Write, "DefaultEngine", true)
@@ -1966,9 +1967,9 @@ impl JsonHandler for CapturingJsonHandler {
     fn write_json_file(
         &self,
         path: &Url,
-        data: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
+        data: Box<dyn ResultIterator<FilteredEngineData> + '_>,
         overwrite: bool,
-    ) -> KernelResult<u64> {
+    ) -> delta_kernel::Result<u64> {
         self.inner.write_json_file(path, data, overwrite)
     }
 }
@@ -2008,16 +2009,16 @@ impl ParquetHandler for CapturingParquetHandler {
     fn write_parquet_file(
         &self,
         location: Url,
-        data: FileDataReadResultIterator,
-    ) -> KernelResult<FileSize> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> delta_kernel::Result<FileSize> {
         self.inner.write_parquet_file(location, data)
     }
 
     fn write_parquet_files(
         &self,
         write: ParquetMultiFileWrite,
-        data: FileDataReadResultIterator,
-    ) -> KernelResult<Vec<(Url, FileSize)>> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> delta_kernel::Result<Vec<(Url, FileSize)>> {
         self.inner.write_parquet_files(write, data)
     }
 
@@ -2038,7 +2039,10 @@ impl ParquetHandler for CapturingParquetHandler {
 /// ```text
 /// vec![AddInfo { path: "part-00000.parquet", stats: Some({"numRecords": 10}) }]
 /// ```
-pub fn read_add_infos(snapshot: &Snapshot, engine: &impl Engine) -> KernelResult<Vec<AddInfo>> {
+pub fn read_add_infos(
+    snapshot: &Snapshot,
+    engine: &impl Engine,
+) -> delta_kernel::Result<Vec<AddInfo>> {
     let schema = LOG_ADD_SCHEMA.clone();
     let batches = snapshot.log_segment().read_actions(engine, schema)?;
     let mut actions = Vec::new();
@@ -2067,7 +2071,8 @@ pub fn read_add_infos(snapshot: &Snapshot, engine: &impl Engine) -> KernelResult
                 let stats = stats_arr
                     .and_then(|a| (!a.is_null(i)).then(|| a.value(i)))
                     .map(serde_json::from_str)
-                    .transpose()?;
+                    .transpose()
+                    .map_err(KernelError::from)?;
                 actions.push(AddInfo {
                     path: path.to_string(),
                     stats,
@@ -2251,11 +2256,11 @@ pub fn remove_all_and_get_remove_actions(
     snapshot: &Arc<Snapshot>,
     table_url: &Url,
     engine: &impl Engine,
-) -> KernelResult<Vec<serde_json::Value>> {
+) -> delta_kernel::Result<Vec<serde_json::Value>> {
     let scan = snapshot.clone().scan_builder().build()?;
     let all_scan_metadata: Vec<_> = scan
         .scan_metadata(engine)?
-        .collect::<KernelResult<Vec<_>>>()?;
+        .collect::<delta_kernel::Result<Vec<_>>>()?;
 
     let mut txn = snapshot
         .clone()
@@ -2268,7 +2273,7 @@ pub fn remove_all_and_get_remove_actions(
         CommitResult::Committed(c) => c,
         _ => panic!("Transaction should be committed"),
     };
-    read_actions_from_commit(table_url, committed.commit_version(), "remove")
+    read_actions_from_commit(table_url, committed.commit_version(), "remove").map_err(Into::into)
 }
 
 /// Build a `serde_json::Value` mapping nested dot-paths to ids.

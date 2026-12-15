@@ -10,10 +10,10 @@ use crate::coroutine::kernel::run_workflow_with_engine;
 use crate::coroutine::kernel::{Channel, ChannelExt as _};
 use crate::table_properties::ENABLE_IN_COMMIT_TIMESTAMPS;
 use crate::utils::require;
-use crate::{KernelError, KernelResult};
+use crate::{KernelError, Result};
 
 #[cfg(test)]
-pub(crate) fn try_write_crc_file(engine: &dyn Engine, path: &Url, crc: &Crc) -> KernelResult<u64> {
+pub(crate) fn try_write_crc_file(engine: &dyn Engine, path: &Url, crc: &Crc) -> Result<u64> {
     run_workflow_with_engine!(engine, |channel| {
         try_write_crc_file_with_channel(channel, path, crc)
     })
@@ -30,12 +30,12 @@ pub(crate) fn try_write_crc_file(engine: &dyn Engine, path: &Url, crc: &Crc) -> 
 ///
 /// Per the Delta protocol, writers MUST NOT overwrite existing CRC files, so this always
 /// writes with `overwrite = false`. If the file already exists, returns
-/// `Err(KernelError::FileAlreadyExists)`.
+/// [`crate::EngineErrorCondition::FileAlreadyExists`].
 pub(crate) async fn try_write_crc_file_with_channel(
     channel: &Channel,
     path: &Url,
     crc: &Crc,
-) -> KernelResult<u64> {
+) -> Result<u64> {
     require!(
         crc.file_stats_state.is_complete(),
         KernelError::ChecksumWriteUnsupported(match &crc.file_stats_state {
@@ -45,6 +45,7 @@ pub(crate) async fn try_write_crc_file_with_channel(
                 format!("Cannot write CRC file incrementally: unsupported operation {operation:?}"),
             _ => "Cannot write CRC file with Indeterminate file stats".to_string(),
         })
+        .into()
     );
     // If ICT is enabled, the CRC must carry an ICT value.
     let ict_enabled = crc
@@ -58,9 +59,9 @@ pub(crate) async fn try_write_crc_file_with_channel(
         KernelError::ChecksumWriteUnsupported(
             "Cannot write CRC file: In-Commit Timestamps enabled but inCommitTimestampOpt is absent"
                 .to_string()
-        )
+        ).into()
     );
-    let data = serde_json::to_vec(crc)?;
+    let data = serde_json::to_vec(crc).map_err(crate::KernelError::from)?;
     let bytes_written = data.len() as u64;
     channel
         .write_bytes(path, data.into(), false /* overwrite */)
@@ -255,7 +256,7 @@ mod tests {
 
         // Second write should fail (never overwrites)
         let result = try_write_crc_file(&engine, crc_path.location.as_url(), &crc);
-        assert!(matches!(result, Err(KernelError::FileAlreadyExists(_))));
+        assert!(result.unwrap_err().is_file_already_exists());
     }
 
     #[rstest]
@@ -276,7 +277,7 @@ mod tests {
         };
         assert!(matches!(
             result,
-            Err(KernelError::ChecksumWriteUnsupported(message)) if message == expected
+            Err(crate::Error::Kernel(KernelError::ChecksumWriteUnsupported(message))) if message == expected
         ));
     }
 
@@ -304,7 +305,10 @@ mod tests {
         } else {
             let err = result.unwrap_err();
             assert!(
-                matches!(err, KernelError::ChecksumWriteUnsupported(_)),
+                matches!(
+                    err,
+                    crate::Error::Kernel(KernelError::ChecksumWriteUnsupported(_))
+                ),
                 "expected ChecksumWriteUnsupported, got: {err:?}"
             );
         }

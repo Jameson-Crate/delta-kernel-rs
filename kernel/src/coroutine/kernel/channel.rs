@@ -23,7 +23,9 @@ use super::request::{
 };
 use super::{Request, StaticCoroutine};
 use crate::committer::{Commit, CommitResponse, PublishMetadata};
-use crate::coroutine::generator::{self, BoundGenerator, Flatten, Generator, GeneratorExt as _};
+use crate::coroutine::generator::{
+    self, BoundGenerator, FilterMap, Flatten, Generator, GeneratorExt as _, Map,
+};
 use crate::coroutine::{
     ChannelExchange, Cursor, KernelFuture, Page, PageGenerator, PageRequest, PagedOperation,
 };
@@ -35,8 +37,8 @@ use crate::schema::{DataType, SchemaRef};
 #[cfg(feature = "declarative-plans")]
 use crate::utils::require;
 use crate::{
-    EngineData, FileIndex, FileMeta, FileSize, KernelError, KernelResult, ParquetFooter,
-    ParquetMultiFileWrite, Scalar,
+    EngineData, EngineResult, FileIndex, FileMeta, FileSize, KernelError, ParquetFooter,
+    ParquetMultiFileWrite, Result, Scalar,
 };
 
 /// Kernel's [`crate::coroutine::Channel`] specialized to [`Request`].
@@ -46,8 +48,19 @@ use crate::{
 #[internal_api]
 pub(crate) type Channel = crate::coroutine::Channel<Request>;
 
-type FlattenedPages<Op> =
-    Flatten<PageGenerator<Op>, std::vec::IntoIter<KernelResult<Box<dyn EngineData>>>>;
+type FlattenedPages<Op, T = Box<dyn EngineData>> = FilterMap<
+    Flatten<PageGenerator<Op>, std::vec::IntoIter<EngineResult<T>>>,
+    Map<fn(EngineResult<T>) -> Result<T>>,
+>;
+
+fn page_items<Op, T>(cursor: Cursor<Op>) -> FlattenedPages<Op, T>
+where
+    Op: PagedOperation<Page = Vec<EngineResult<T>>>,
+{
+    PageGenerator::Next(cursor)
+        .flatten()
+        .map(|item| item.map_err(Into::into))
+}
 
 /// Typed Kernel operations posted through a request channel.
 ///
@@ -61,19 +74,19 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
     async fn list_directory(
         &self,
         prefix: Url,
-    ) -> KernelResult<impl BoundGenerator<Item = KernelResult<FileMeta>, Output = ()> + Unpin + '_>
-    {
+    ) -> Result<impl BoundGenerator<Item = Result<FileMeta>, Output = ()> + Unpin + '_> {
         let Some(dir) = prefix.path().strip_suffix('/') else {
             return Err(KernelError::generic(format!(
                 "directory listing prefix must end in '/': {prefix}"
-            )));
+            ))
+            .into());
         };
         // `0` is the byte after `/`, so `<dir>0` sorts after every path beneath `<dir>/`.
         let mut high = prefix.clone();
         high.set_path(&format!("{dir}0"));
         let bounds = ListingBounds { low: prefix, high };
         let cursor = self.prepare_paged(ForwardListing::new(bounds)).await?;
-        Ok(self.bind(PageGenerator::Next(cursor).flatten()))
+        Ok(self.bind(page_items(cursor)))
     }
 
     /// Read one small file, or one half-open byte range, completely into memory via
@@ -83,33 +96,33 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
         url: Url,
         range: Option<Range<FileIndex>>,
     ) -> impl KernelFuture<Option<Bytes>> {
-        self.exchange((url, range), Request::ReadSmallFile)
+        self.exchange_result((url, range), Request::ReadSmallFile)
     }
 
     /// Reads one Parquet file footer via [`Request::ReadParquetFooter`].
     fn read_parquet_footer(&self, file: &FileMeta) -> impl KernelFuture<ParquetFooter> {
-        self.exchange(file.clone(), Request::ReadParquetFooter)
+        self.exchange_result(file.clone(), Request::ReadParquetFooter)
     }
 
     /// Fetches metadata for one object via [`Request::Head`].
     fn head(&self, url: &Url) -> impl KernelFuture<FileMeta> {
-        self.exchange(url.clone(), Request::Head)
+        self.exchange_result(url.clone(), Request::Head)
     }
 
     /// Reports whether the connector provides a declarative plan executor.
     #[cfg(feature = "declarative-plans")]
     fn has_plan_executor(&self) -> impl KernelFuture<bool> {
-        self.exchange((), |(), reply| {
+        self.exchange_result((), |(), reply| {
             Request::ExecutePlan(PlanRequest::Available(reply))
         })
     }
 
     /// Verifies that the connector provides a declarative plan executor.
     #[cfg(feature = "declarative-plans")]
-    async fn require_plan_executor(&self) -> KernelResult<()> {
+    async fn require_plan_executor(&self) -> Result<()> {
         require!(
             self.has_plan_executor().await?,
-            KernelError::unsupported("this engine does not provide a PlanExecutor")
+            KernelError::unsupported("this engine does not provide a PlanExecutor").into()
         );
         Ok(())
     }
@@ -119,24 +132,23 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
     async fn execute_query_plan(
         &self,
         plan: Plan,
-    ) -> KernelResult<
-        impl BoundGenerator<Item = KernelResult<Box<dyn EngineData>>, Output = ()> + Unpin + '_,
-    > {
+    ) -> Result<impl BoundGenerator<Item = Result<Box<dyn EngineData>>, Output = ()> + Unpin + '_>
+    {
         let query = self.prepare_query_plan(plan).await?;
         Ok(self.bind(query))
     }
 
     /// Prepares a declarative query as an unbound stream of result batches.
     #[cfg(feature = "declarative-plans")]
-    async fn prepare_query_plan(&self, plan: Plan) -> KernelResult<FlattenedPages<Operation>> {
+    async fn prepare_query_plan(&self, plan: Plan) -> Result<FlattenedPages<Operation>> {
         let cursor = self.prepare_paged(Operation::QueryPlan(plan)).await?;
-        Ok(PageGenerator::Next(cursor).flatten())
+        Ok(page_items(cursor))
     }
 
     /// Reads one Parquet footer through the declarative plan executor.
     #[cfg(feature = "declarative-plans")]
     fn read_plan_parquet_footer(&self, file: FileMeta) -> impl KernelFuture<ParquetFooter> {
-        self.exchange(file, |file, reply| {
+        self.exchange_result(file, |file, reply| {
             Request::ExecutePlan(PlanRequest::ParquetFooter(file, reply))
         })
     }
@@ -147,9 +159,8 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
         files: impl Into<Vec<FileMeta>> + 'a,
         physical_schema: SchemaRef,
         predicate: Option<PredicateRef>,
-    ) -> KernelResult<
-        impl BoundGenerator<Item = KernelResult<Box<dyn EngineData>>, Output = ()> + Unpin + 'a,
-    > {
+    ) -> Result<impl BoundGenerator<Item = Result<Box<dyn EngineData>>, Output = ()> + Unpin + 'a>
+    {
         let prepare_json_files = self.prepare_json_files(files, physical_schema, predicate);
         Ok(self.bind(prepare_json_files.await?))
     }
@@ -160,10 +171,10 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
         files: impl Into<Vec<FileMeta>>,
         physical_schema: SchemaRef,
         predicate: Option<PredicateRef>,
-    ) -> KernelResult<FlattenedPages<ReadJsonFiles>> {
+    ) -> Result<FlattenedPages<ReadJsonFiles>> {
         let operation = ReadJsonFiles::new(files, physical_schema, predicate);
         let cursor = self.prepare_paged(operation).await?;
-        Ok(PageGenerator::Next(cursor).flatten())
+        Ok(page_items(cursor))
     }
 
     /// Prepares a Parquet read as an unbound stream of result batches.
@@ -172,10 +183,10 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
         files: impl Into<Vec<FileMeta>>,
         physical_schema: SchemaRef,
         predicate: Option<PredicateRef>,
-    ) -> KernelResult<FlattenedPages<ReadParquetFiles>> {
+    ) -> Result<FlattenedPages<ReadParquetFiles>> {
         let operation = ReadParquetFiles::new(files, physical_schema, predicate);
         let cursor = self.prepare_paged(operation).await?;
-        Ok(PageGenerator::Next(cursor).flatten())
+        Ok(page_items(cursor))
     }
 
     /// Materializes owned scalar rows as one engine-data batch via [`Request::CreateEngineData`].
@@ -185,7 +196,7 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
         rows: Vec<Vec<Scalar>>,
     ) -> impl KernelFuture<Box<dyn EngineData>> {
         let operation = CreateEngineData::new(schema, rows);
-        self.exchange(operation, Request::CreateEngineData)
+        self.exchange_result(operation, Request::CreateEngineData)
     }
 
     /// Prepares `expression` for repeated evaluation.
@@ -196,7 +207,7 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
         output_type: DataType,
     ) -> impl KernelFuture<ExpressionEvaluatorHandle> {
         let evaluator = CreateExpressionEvaluator::new(input_schema, expression, output_type);
-        self.exchange(evaluator, Request::CreateExpressionEvaluator)
+        self.exchange_result(evaluator, Request::CreateExpressionEvaluator)
     }
 
     /// Prepares `predicate` for repeated evaluation.
@@ -206,7 +217,7 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
         predicate: PredicateRef,
     ) -> impl KernelFuture<PredicateEvaluatorHandle> {
         let evaluator = CreatePredicateEvaluator::new(input_schema, predicate);
-        self.exchange(evaluator, Request::CreatePredicateEvaluator)
+        self.exchange_result(evaluator, Request::CreatePredicateEvaluator)
     }
 
     /// Evaluates a prepared expression against `input`.
@@ -216,7 +227,7 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
         input: Box<dyn EngineData>,
     ) -> impl KernelFuture<Box<dyn EngineData>> {
         let evaluation = EvaluateExpression::new(Arc::clone(evaluator), input);
-        self.exchange(evaluation, Request::EvaluateExpression)
+        self.exchange_result(evaluation, Request::EvaluateExpression)
     }
 
     /// Evaluates a prepared predicate against `input`.
@@ -226,66 +237,66 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
         input: Box<dyn EngineData>,
     ) -> impl KernelFuture<Box<dyn EngineData>> {
         let evaluation = EvaluatePredicate::new(Arc::clone(evaluator), input);
-        self.exchange(evaluation, Request::EvaluatePredicate)
+        self.exchange_result(evaluation, Request::EvaluatePredicate)
     }
 
     /// Writes generated row batches to one newline-delimited JSON file.
     fn write_json_file(
         &self,
         url: &Url,
-        input: StaticCoroutine<KernelResult<FilteredEngineData>>,
+        input: StaticCoroutine<Result<FilteredEngineData>>,
         overwrite: bool,
     ) -> impl KernelFuture<FileSize> {
         let operation = WriteJsonFile::new(url.clone(), input, overwrite);
-        self.exchange(Box::new(operation), Request::WriteJson)
+        self.exchange_result(Box::new(operation), Request::WriteJson)
     }
 
     /// Writes generated row batches to one Parquet file.
     fn write_parquet_file(
         &self,
         url: Url,
-        input: StaticCoroutine<KernelResult<Box<dyn EngineData>>>,
+        input: StaticCoroutine<Result<Box<dyn EngineData>>>,
     ) -> impl KernelFuture<FileSize> {
         let operation = WriteParquetFile::new(url, input);
-        self.exchange(Box::new(operation), Request::WriteParquet)
+        self.exchange_result(Box::new(operation), Request::WriteParquet)
     }
 
     /// Writes generated row batches to connector-selected Parquet files.
     fn write_parquet_files(
         &self,
         write: ParquetMultiFileWrite,
-        input: StaticCoroutine<KernelResult<Box<dyn EngineData>>>,
+        input: StaticCoroutine<Result<Box<dyn EngineData>>>,
     ) -> impl KernelFuture<WriteParquetFilesResult> {
         let operation = WriteParquetFiles::new(write, input);
-        self.exchange(Box::new(operation), Request::WriteParquetFiles)
+        self.exchange_result(Box::new(operation), Request::WriteParquetFiles)
     }
 
     /// Writes `data` as one complete object via [`Request::WriteBytes`].
     fn write_bytes(&self, url: &Url, data: Bytes, overwrite: bool) -> impl KernelFuture<()> {
         let operation = WriteBytes::new(url.clone(), data, overwrite);
-        self.exchange(operation, Request::WriteBytes)
+        self.exchange_result(operation, Request::WriteBytes)
     }
 
     /// Atomically copies `source` to a new `destination`.
     #[cfg_attr(not(feature = "internal-api"), expect(dead_code))]
     fn copy_atomic(&self, source: &Url, destination: &Url) -> impl KernelFuture<()> {
         let operation = CopyAtomic::new(source.clone(), destination.clone());
-        self.exchange(operation, Request::CopyAtomic)
+        self.exchange_result(operation, Request::CopyAtomic)
     }
 
     /// Delegates a prepared transaction to the connector's committer.
     fn commit(&self, commit: Commit) -> impl KernelFuture<CommitResponse> {
-        self.exchange(Box::new(commit), Request::Commit)
+        self.exchange_result(Box::new(commit), Request::Commit)
     }
 
     /// Verifies that the connector selected a catalog committer.
     fn require_catalog_committer(&self) -> impl KernelFuture<()> {
-        self.exchange((), |(), reply| Request::RequireCatalogCommitter(reply))
+        self.exchange_result((), |(), reply| Request::RequireCatalogCommitter(reply))
     }
 
     /// Publishes catalog commits through the connector's committer.
     fn publish(&self, metadata: PublishMetadata) -> impl KernelFuture<()> {
-        self.exchange(metadata, Request::Publish)
+        self.exchange_result(metadata, Request::Publish)
     }
 
     /// Initialize `operation` via [`PageRequest::Prepare`] without fetching its first page.
@@ -294,7 +305,7 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
         Op: PagedOperation,
         PageRequest<Op>: Into<Request>,
     {
-        self.exchange(operation, PageRequest::Prepare)
+        self.exchange_result(operation, PageRequest::Prepare)
     }
 
     /// Fetch the next page for `cursor` via [`PageRequest::Next`].
@@ -303,7 +314,7 @@ pub(crate) trait ChannelExt: ChannelExchange<Request> {
         Op: PagedOperation,
         PageRequest<Op>: Into<Request>,
     {
-        self.exchange(cursor, PageRequest::Next)
+        self.exchange_result(cursor, PageRequest::Next)
     }
 
     /// Bind `generator` so its connector requests post through this channel.

@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use super::{ExecutionMode, Transaction};
-use crate::KernelResult;
 use crate::actions::{DomainMetadata, INTERNAL_DOMAIN_PREFIX};
 use crate::coroutine::kernel::Channel;
 use crate::error::KernelError;
@@ -9,6 +8,7 @@ use crate::row_tracking::{
     ROW_TRACKING_DOMAIN_NAME, ROW_TRACKING_INITIAL_HIGH_WATER_MARK, RowTrackingDomainMetadata,
 };
 use crate::table_features::TableFeature;
+use crate::{KernelResult, Result};
 
 impl<STATE, MODE: ExecutionMode> Transaction<STATE, MODE> {
     /// Validate domain metadata operations for both create-table and existing-table transactions.
@@ -162,7 +162,7 @@ impl<STATE, MODE: ExecutionMode> Transaction<STATE, MODE> {
     pub(super) async fn generate_user_domain_removal_actions_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Vec<DomainMetadata>> {
+    ) -> Result<Vec<DomainMetadata>> {
         if self.user_domain_removals.is_empty() {
             return Ok(vec![]);
         }
@@ -209,7 +209,7 @@ impl<STATE, MODE: ExecutionMode> Transaction<STATE, MODE> {
         &self,
         channel: &Channel,
         row_tracking_high_watermark: Option<RowTrackingDomainMetadata>,
-    ) -> KernelResult<Vec<DomainMetadata>> {
+    ) -> Result<Vec<DomainMetadata>> {
         let removal_actions = self
             .generate_user_domain_removal_actions_with_channel(channel)
             .await?;
@@ -229,7 +229,8 @@ impl<STATE, MODE: ExecutionMode> Transaction<STATE, MODE> {
                     return Err(KernelError::generic(format!(
                         "Provided row-tracking high-water mark {provided} cannot be less than the \
                          calculated value {calculated}",
-                    )));
+                    ))
+                    .into());
                 }
                 Some(RowTrackingDomainMetadata::new(provided))
             } else {

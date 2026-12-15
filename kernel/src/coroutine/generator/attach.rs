@@ -5,9 +5,9 @@ use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 
 use super::{BoundGenerator, Generator, GeneratorStep, generator_fn};
-use crate::KernelResult;
 use crate::coroutine::channel::Forward;
 use crate::coroutine::{Channel, CoroutineStep, StaticCoroutine};
+use crate::{KernelResult, Result};
 
 /// An unbound generator temporarily attached to a borrowed request channel.
 ///
@@ -75,7 +75,7 @@ impl<P: Send + 'static, Y: Send + 'static, O: Send + 'static> BoundGenerator
     fn poll_step(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<Y, ()>>> {
+    ) -> Poll<Result<GeneratorStep<Y, ()>>> {
         let this = self.get_mut();
         loop {
             if let Some(forward) = this.forward.as_mut() {

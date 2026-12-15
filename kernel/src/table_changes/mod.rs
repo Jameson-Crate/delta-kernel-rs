@@ -59,7 +59,7 @@ use crate::table_properties::{
     MATERIALIZED_ROW_COMMIT_VERSION_COLUMN_NAME, MATERIALIZED_ROW_ID_COLUMN_NAME,
 };
 use crate::utils::{require, try_parse_uri};
-use crate::{Engine, Error, KernelError, KernelResult, KernelResultIterator, Result, Version};
+use crate::{Engine, Error, KernelError, KernelResult, Result, ResultIterator, Version};
 
 mod log_replay;
 mod net_changes;
@@ -578,7 +578,7 @@ impl TableChanges {
         self: Arc<Self>,
         engine: Arc<dyn Engine>,
         mode: TableChangesListingMode,
-    ) -> KernelResult<impl KernelResultIterator<TableChangesFileAction>> {
+    ) -> Result<impl ResultIterator<TableChangesFileAction>> {
         run_workflow_with_engine!(engine.as_ref(), |channel| {
             self.scan_file_listing_with_channel(channel, mode)
         })
@@ -590,7 +590,7 @@ impl TableChanges {
     pub(crate) fn scan_file_listing_workflow(
         self: Arc<Self>,
         mode: TableChangesListingMode,
-    ) -> StaticWorkflow<impl KernelResultIterator<TableChangesFileAction>> {
+    ) -> StaticWorkflow<impl ResultIterator<TableChangesFileAction>> {
         static_workflow!(|channel| self.scan_file_listing_with_channel(channel, mode))
     }
 
@@ -598,12 +598,13 @@ impl TableChanges {
         self: Arc<Self>,
         channel: &Channel,
         mode: TableChangesListingMode,
-    ) -> KernelResult<impl KernelResultIterator<TableChangesFileAction> + use<>> {
+    ) -> Result<impl ResultIterator<TableChangesFileAction> + use<>> {
         if self.mode != CdfMode::RowTracking {
             return Err(KernelError::unsupported(
                 "scan_file_listing is only supported for row-tracking change feeds; construct \
                  the TableChanges with TableChanges::try_new_row_tracking_cdf_listing",
-            ));
+            )
+            .into());
         }
 
         let commits = self.log_segment.listed.ascending_commit_files.clone();
@@ -619,7 +620,9 @@ impl TableChanges {
         .await?;
         // Any listing error surfaces here rather than mid-iteration.
         let actions = scan_metadata_to_scan_file(scan_metadata)
-            .map(|scan_file| TableChangesFileAction::try_from_scan_file(scan_file?))
+            .map(|scan_file| {
+                TableChangesFileAction::try_from_scan_file(scan_file?).map_err(Into::into)
+            })
             .bind(channel)
             .try_collect()
             .await?;
@@ -788,7 +791,7 @@ mod tests {
         );
         let res = table_changes.scan_file_listing(engine, TableChangesListingMode::AllChanges);
         assert!(
-            matches!(res, Err(KernelError::Unsupported(_))),
+            matches!(res, Err(crate::Error::Kernel(KernelError::Unsupported(_)))),
             "scan_file_listing on a cdc-file TableChanges must return an unsupported error"
         );
     }

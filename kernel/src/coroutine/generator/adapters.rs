@@ -10,7 +10,7 @@ use super::{
 };
 use crate::coroutine::Channel;
 use crate::utils::PhantomType;
-use crate::{KernelError, KernelResult};
+use crate::{KernelError, Result};
 
 /// Extract a yielded item from the provided poll, propagating pending, failure, or completion.
 macro_rules! ready_yield {
@@ -61,13 +61,13 @@ impl<F> MapOk<F> {
     }
 }
 
-impl<F, T, U> Step<KernelResult<T>> for MapOk<F>
+impl<F, T, U> Step<Result<T>> for MapOk<F>
 where
     F: FnMut(T) -> U,
 {
-    type Out = KernelResult<U>;
+    type Out = Result<U>;
 
-    fn step(&mut self, item: KernelResult<T>) -> Option<KernelResult<U>> {
+    fn step(&mut self, item: Result<T>) -> Option<Result<U>> {
         Some(item.map(&mut self.0))
     }
 }
@@ -81,13 +81,13 @@ impl<P> FilterOk<P> {
     }
 }
 
-impl<P, T> Step<KernelResult<T>> for FilterOk<P>
+impl<P, T> Step<Result<T>> for FilterOk<P>
 where
     P: FnMut(&T) -> bool,
 {
-    type Out = KernelResult<T>;
+    type Out = Result<T>;
 
-    fn step(&mut self, item: KernelResult<T>) -> Option<Self::Out> {
+    fn step(&mut self, item: Result<T>) -> Option<Self::Out> {
         match item {
             Ok(item) if (self.0)(&item) => Some(Ok(item)),
             Ok(_) => None,
@@ -155,7 +155,7 @@ where
     fn poll_step(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<S::Out, G::Output>>> {
+    ) -> Poll<Result<GeneratorStep<S::Out, G::Output>>> {
         let FilterMap(inner, step) = self.get_mut();
         loop {
             let item = ready_yield!(Pin::new(&mut *inner).poll_step(context));
@@ -277,7 +277,7 @@ where
     W: for<'a> MapAsyncWitness<'a, P, F, G::Item, U> + Send,
     U: Send + 'static,
 {
-    async fn next(mut self) -> KernelResult<ControlFlow<G::Output, (Self, U)>> {
+    async fn next(mut self) -> Result<ControlFlow<G::Output, (Self, U)>> {
         match poll_fn(|context| Pin::new(&mut self.inner).poll_step(context)).await? {
             GeneratorStep::Yield(item) => {
                 let argument = (&*self.channel, item);
@@ -360,13 +360,14 @@ where
     fn poll_step(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<G::Item, G::Output>>> {
+    ) -> Poll<Result<GeneratorStep<G::Item, G::Output>>> {
         let this = self.get_mut();
         let result = ready!(Pin::new(&mut this.inner).poll_step(context));
         let Some(on_complete) = this.on_complete.take() else {
             return Poll::Ready(Err(KernelError::internal_error(
                 "on-complete generator advanced after completion",
-            )));
+            )
+            .into()));
         };
         // Drop the callback on error, invoke it on completion, or retain it across yields.
         if let Ok(step) = &result {
@@ -417,7 +418,7 @@ where
     fn poll_step(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<Self::Item, Self::Output>>> {
+    ) -> Poll<Result<GeneratorStep<Self::Item, Self::Output>>> {
         let this = self.get_mut();
         let item = ready_yield!(Pin::new(&mut this.inner).poll_step(context));
         let index = this.next;
@@ -467,19 +468,19 @@ impl<I: Send, T: Send> FlattenPolicy for FlattenIdent<I, T> {
 pub struct FlattenResult<I, T>(PhantomType<(I, T)>);
 
 impl<I: Send, T: Send> FlattenPolicy for FlattenResult<I, T> {
-    type OuterItem = KernelResult<I>;
+    type OuterItem = Result<I>;
     type Inner = I;
     type InnerItem = T;
-    type Yield = KernelResult<T>;
+    type Yield = Result<T>;
 
-    fn classify(item: KernelResult<I>) -> FlattenAction<I, KernelResult<T>> {
+    fn classify(item: Result<I>) -> FlattenAction<I, Result<T>> {
         match item {
             Ok(inner) => FlattenAction::Enter(inner),
             Err(err) => FlattenAction::Yield(Err(err)),
         }
     }
 
-    fn wrap_yield(item: T) -> KernelResult<T> {
+    fn wrap_yield(item: T) -> Result<T> {
         Ok(item)
     }
 }
@@ -568,7 +569,7 @@ where
     fn poll_step(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<Policy::Yield, G::Output>>> {
+    ) -> Poll<Result<GeneratorStep<Policy::Yield, G::Output>>> {
         let this = self.get_mut();
         loop {
             if let Some(inner) = &mut this.inner {
@@ -656,7 +657,7 @@ where
     fn poll_step(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<A::Item, B::Output>>> {
+    ) -> Poll<Result<GeneratorStep<A::Item, B::Output>>> {
         let this = self.get_mut();
         if let Some(first) = &mut this.first {
             match ready!(Pin::new(first).poll_step(context)) {
@@ -737,7 +738,7 @@ where
     fn poll_step(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<I::Item, G::Output>>> {
+    ) -> Poll<Result<GeneratorStep<I::Item, G::Output>>> {
         let this = self.get_mut();
         loop {
             if let Some(item) = this.rest.as_mut().and_then(Iterator::next) {
@@ -771,12 +772,12 @@ impl<G: BoundGenerator + Unpin> Peekable<G> {
     fn poll_inner(
         &mut self,
         context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<G::Item, G::Output>>> {
+    ) -> Poll<Result<GeneratorStep<G::Item, G::Output>>> {
         Pin::new(&mut self.inner).poll_step(context)
     }
 
     /// Returns the next item without consuming it, or `None` at completion.
-    pub async fn peek(&mut self) -> KernelResult<Option<&G::Item>> {
+    pub async fn peek(&mut self) -> Result<Option<&G::Item>> {
         if self.peeked.is_none() && self.done.is_none() {
             match poll_fn(|context| self.poll_inner(context)).await? {
                 GeneratorStep::Yield(item) => self.peeked = Some(item),
@@ -796,7 +797,7 @@ impl<G: BoundGenerator + Unpin> BoundGenerator for Peekable<G> {
     fn poll_step(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<Self::Item, Self::Output>>> {
+    ) -> Poll<Result<GeneratorStep<Self::Item, Self::Output>>> {
         let this = self.get_mut();
         if let Some(item) = this.peeked.take() {
             return Poll::Ready(Ok(GeneratorStep::Yield(item)));
@@ -874,7 +875,7 @@ where
     fn poll_step(
         self: Pin<&mut Self>,
         _context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<I::Item, ()>>> {
+    ) -> Poll<Result<GeneratorStep<I::Item, ()>>> {
         match self.get_mut().0.next() {
             Some(item) => Poll::Ready(Ok(GeneratorStep::Yield(item))),
             None => Poll::Ready(Ok(GeneratorStep::Done(()))),
@@ -891,7 +892,7 @@ where
 pub fn unfold<S, I, O, F, Fut>(state: S, step: F) -> Unfold<S, F, Fut>
 where
     F: FnMut(S) -> Fut,
-    Fut: Future<Output = KernelResult<ControlFlow<O, (S, I)>>>,
+    Fut: Future<Output = Result<ControlFlow<O, (S, I)>>>,
 {
     Unfold {
         idle: Some(state),
@@ -910,7 +911,7 @@ where
     S: Send + 's,
     I: Send + 'static,
     F: Send + 's,
-    Fut: Future<Output = KernelResult<ControlFlow<(), ((S, F), I)>>> + Send + 's,
+    Fut: Future<Output = Result<ControlFlow<(), ((S, F), I)>>> + Send + 's,
 {
     unfold((state, next), move |(state, next)| witness(state, next))
 }
@@ -919,9 +920,9 @@ where
 pub(crate) async fn unfold_mut_witness<S, I, F>(
     mut state: S,
     mut next: F,
-) -> KernelResult<ControlFlow<(), ((S, F), I)>>
+) -> Result<ControlFlow<(), ((S, F), I)>>
 where
-    F: for<'s> AsyncFnMut(&'s mut S) -> KernelResult<Option<I>>,
+    F: for<'s> AsyncFnMut(&'s mut S) -> Result<Option<I>>,
 {
     let item = next(&mut state).await?;
     Ok(match item {
@@ -947,7 +948,7 @@ where
     I: Send + 'static,
     O: Send + 'static,
     F: FnMut(S) -> Fut + Send,
-    Fut: Future<Output = KernelResult<ControlFlow<O, (S, I)>>> + Send,
+    Fut: Future<Output = Result<ControlFlow<O, (S, I)>>> + Send,
 {
     type Item = I;
     type Output = O;
@@ -955,7 +956,7 @@ where
     fn poll_step(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
-    ) -> Poll<KernelResult<GeneratorStep<I, O>>> {
+    ) -> Poll<Result<GeneratorStep<I, O>>> {
         let this = self.get_mut();
         let mut pending = match this.pending.take() {
             Some(pending) => pending,
@@ -963,7 +964,8 @@ where
                 let Some(state) = this.idle.take() else {
                     return Poll::Ready(Err(KernelError::internal_error(
                         "unfold generator advanced after completion",
-                    )));
+                    )
+                    .into()));
                 };
                 Box::pin((this.step)(state))
             }

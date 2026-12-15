@@ -691,7 +691,7 @@ mod tests {
         #[case] remove_offset: Option<i32>,
         #[case] expected_paths: &[&str],
         #[values("commits", "crc", "checkpoint")] base: &str,
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         let store = Arc::new(InMemory::new());
         let dv = |offset: Option<i32>| {
             offset.map(|offset| {
@@ -765,7 +765,7 @@ mod tests {
             .with_table_root("memory:///")
             .with_version(1)
             .try_build()?;
-        let all_files = serde_json::from_value(json!(adds))?;
+        let all_files = serde_json::from_value(json!(adds)).map_err(crate::KernelError::from)?;
         let crc = (base == "crc").then(|| {
             Arc::new(Crc {
                 version: 0,
@@ -827,7 +827,7 @@ mod tests {
         #[case] native_type: DataType,
         #[case] expected: &str,
         #[case] expected_native: &str,
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         let features = [TableFeature::TimestampWithoutTimezone];
         let config = MockTableConfigurationBuilder::new()
             .with_schema(schema_ref! { nullable "x": (logical_type) })
@@ -861,7 +861,8 @@ mod tests {
         futures::executor::block_on(store.put(
             &Path::from("_delta_log/00000000000000000000.checkpoint.parquet"),
             record_batch_to_bytes(&batch).into(),
-        ))?;
+        ))
+        .map_err(crate::KernelError::from)?;
         let segment = log_segment(log_root(), &[], Some(checkpoint_path(FileType::Parquet)));
         let scan = Arc::new(Snapshot::new(segment, config)?)
             .scan_builder()
@@ -874,7 +875,8 @@ mod tests {
         for batch in batches {
             let json = batch.column_by_name(STATS).unwrap().as_string::<i32>();
             assert_eq!(
-                serde_json::from_str::<serde_json::Value>(json.value(0))?,
+                serde_json::from_str::<serde_json::Value>(json.value(0))
+                    .map_err(crate::KernelError::from)?,
                 stats(expected.into())
             );
             assert_eq!(
@@ -917,7 +919,7 @@ mod tests {
         #[case] stats: StatsOptions,
         #[case] lower_bound: i64,
         #[case] expected_rows: usize,
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         let stats_json =
             r#"{"numRecords":1,"minValues":{"x":10},"maxValues":{"x":10},"nullCount":{"x":0}}"#;
         let file_schema = schema_ref! {
@@ -937,9 +939,10 @@ mod tests {
         futures::executor::block_on(store.put(
             &Path::from("_delta_log/00000000000000000000.checkpoint.parquet"),
             record_batch_to_bytes(&batch).into(),
-        ))?;
+        ))
+        .map_err(crate::KernelError::from)?;
         let segment = log_segment(
-            Url::parse("memory:///_delta_log/")?,
+            Url::parse("memory:///_delta_log/").unwrap(),
             &[],
             Some("memory:///_delta_log/00000000000000000000.checkpoint.parquet"),
         );

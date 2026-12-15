@@ -20,8 +20,8 @@
 //!
 //! ```no_run
 //! # use std::sync::Arc;
-//! # use delta_kernel::{Engine, KernelResult, SnapshotRef};
-//! # fn read(snapshot: SnapshotRef, engine: Arc<dyn Engine>) -> KernelResult<()> {
+//! # use delta_kernel::{Engine, Result, SnapshotRef};
+//! # fn read(snapshot: SnapshotRef, engine: Arc<dyn Engine>) -> Result<()> {
 //! let scan = snapshot.scan_builder().build()?;
 //! for batch in scan.execute(engine)? {
 //!     let batch = batch?;
@@ -96,7 +96,7 @@ use crate::table_features::{ColumnMappingMode, Operation};
 use crate::transforms::{ExpressionTransform, SchemaTransform, transform_output_type};
 use crate::utils::{FoldWithOption as _, require};
 use crate::{
-    Engine, EngineData, FileMeta, KernelError, KernelResult, KernelResultIterator, SnapshotRef,
+    Engine, EngineData, FileMeta, KernelError, KernelResult, Result, ResultIterator, SnapshotRef,
     Version,
 };
 
@@ -975,7 +975,7 @@ pub struct Scan {
 }
 
 type ScanMetadataGenerator<'a> =
-    Box<dyn Generator<Request, Item = KernelResult<ScanMetadata>, Output = ()> + 'a>;
+    Box<dyn Generator<Request, Item = Result<ScanMetadata>, Output = ()> + 'a>;
 
 /// Builds the consumer-visible stats schemas without predicate-only fields.
 pub(crate) fn build_stats_output_schemas(
@@ -1140,7 +1140,7 @@ impl Scan {
     pub fn scan_metadata(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<impl KernelResultIterator<ScanMetadata> + use<>> {
+    ) -> Result<impl ResultIterator<ScanMetadata> + use<>> {
         EngineConnector::new(engine)
             .iterate_prepared_result_coroutine(self.scan_metadata_workflow())
     }
@@ -1155,7 +1155,7 @@ impl Scan {
     async fn scan_metadata_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<impl KernelResultGenerator<ScanMetadata> + 'static + use<>> {
+    ) -> Result<impl KernelResultGenerator<ScanMetadata> + 'static + use<>> {
         let actions_with_checkpoint_info =
             self.replay_for_scan_metadata_with_channel(channel).await?;
         self.scan_metadata_inner_with_channel(channel, actions_with_checkpoint_info)
@@ -1167,7 +1167,7 @@ impl Scan {
         &self,
         engine: &dyn Engine,
         cancellation_token: Option<CancellationTokenRef>,
-    ) -> KernelResult<impl KernelResultIterator<ScanMetadata> + use<>> {
+    ) -> Result<impl ResultIterator<ScanMetadata> + use<>> {
         if let Some(token) = cancellation_token {
             self.scan_metadata(&CancellableEngine::new(engine, token))
         } else {
@@ -1232,17 +1232,14 @@ impl Scan {
         &self,
         engine: &dyn Engine,
         existing_version: Version,
-        existing_data: impl IntoIterator<
-            Item = KernelResult<Box<dyn EngineData>>,
-            IntoIter: Send + 'static,
-        >,
+        existing_data: impl IntoIterator<Item = Result<Box<dyn EngineData>>, IntoIter: Send + 'static>,
         existing_predicate: Option<PredicateRef>,
-    ) -> KernelResult<Box<dyn KernelResultIterator<ScanMetadata>>> {
+    ) -> Result<Box<dyn ResultIterator<ScanMetadata>>> {
         let connector = EngineConnector::new(engine);
         let workflow =
             self.scan_metadata_from_workflow(existing_version, existing_data, existing_predicate);
         let result = connector.iterate_prepared_result_coroutine(workflow)?;
-        Ok(Box::new(result) as Box<dyn KernelResultIterator<ScanMetadata>>)
+        Ok(Box::new(result) as Box<dyn ResultIterator<ScanMetadata>>)
     }
 
     /// Returns a lazy workflow for [`Self::scan_metadata_from`].
@@ -1250,10 +1247,7 @@ impl Scan {
     pub(crate) fn scan_metadata_from_workflow(
         &self,
         existing_version: Version,
-        existing_data: impl IntoIterator<
-            Item = KernelResult<Box<dyn EngineData>>,
-            IntoIter: Send + 'static,
-        >,
+        existing_data: impl IntoIterator<Item = Result<Box<dyn EngineData>>, IntoIter: Send + 'static>,
         existing_predicate: Option<PredicateRef>,
     ) -> Workflow<'_, ScanMetadataGenerator<'static>> {
         let existing_data = existing_data.into_iter();
@@ -1269,12 +1263,9 @@ impl Scan {
         &self,
         channel: &Channel,
         existing_version: Version,
-        existing_data: impl IntoIterator<
-            Item = KernelResult<Box<dyn EngineData>>,
-            IntoIter: Send + 'static,
-        >,
+        existing_data: impl IntoIterator<Item = Result<Box<dyn EngineData>>, IntoIter: Send + 'static>,
         _existing_predicate: Option<PredicateRef>,
-    ) -> KernelResult<ScanMetadataGenerator<'static>> {
+    ) -> Result<ScanMetadataGenerator<'static>> {
         // TODO(#3609): scan_metadata_from does not reuse existing partitionValues_parsed
         // from compatible checkpoints. Support reusing those values and enable connector-supplied
         // timezone support.
@@ -1287,6 +1278,7 @@ impl Scan {
                 "Kernel does not yet support with_timestamp_timezone in scan_metadata_from on \
                  tables with TIMESTAMP partition columns; use scan_metadata instead"
             )
+            .into()
         );
         // TODO(#966): validate that the current predicate is compatible with the hint predicate.
         let existing_data = existing_data.into_iter();
@@ -1296,7 +1288,8 @@ impl Scan {
                 "existing_version {} is greater than current version {}",
                 existing_version,
                 self.snapshot.version()
-            )));
+            ))
+            .into());
         }
 
         // in order to be processed by our log replay, we must re-shape the existing scan metadata
@@ -1413,7 +1406,7 @@ impl Scan {
         existing_data: impl IntoIterator<Item = Box<dyn EngineData>, IntoIter: Send + 'static>,
         existing_predicate: Option<PredicateRef>,
         cancellation_token: Option<CancellationTokenRef>,
-    ) -> KernelResult<Box<dyn KernelResultIterator<ScanMetadata>>> {
+    ) -> Result<Box<dyn ResultIterator<ScanMetadata>>> {
         let scoped_engine = cancellation_token
             .clone()
             .map(|token| CancellableEngine::new(engine, token));
@@ -1424,7 +1417,8 @@ impl Scan {
         // Cached metadata bypasses engine handlers, so kernel must poll cancellation while
         // consuming it.
         let existing_data =
-            CancellableIterator::new(existing_data.into_iter().map(Ok), cancellation_token);
+            CancellableIterator::new(existing_data.into_iter().map(Ok), cancellation_token)
+                .map(|item| item.map_err(Into::into));
         self.scan_metadata_from(engine, existing_version, existing_data, existing_predicate)
     }
 
@@ -1432,7 +1426,7 @@ impl Scan {
         &self,
         channel: &Channel,
         actions_with_checkpoint_info: ActionsWithCheckpointInfo<G>,
-    ) -> KernelResult<impl KernelResultGenerator<ScanMetadata> + 'a + use<'a, G>>
+    ) -> Result<impl KernelResultGenerator<ScanMetadata> + 'a + use<'a, G>>
     where
         G: KernelResultGenerator<ActionsBatch> + 'a,
     {
@@ -1494,10 +1488,7 @@ impl Scan {
     /// with `TIMESTAMP` partition columns, if planning requires a
     /// [`PlanExecutor`](crate::plans::PlanExecutor) that the engine does not provide, or if log
     /// discovery, checkpoint inspection, or plan construction fails.
-    pub fn declarative_metadata_scan_plan(
-        &self,
-        engine: &dyn Engine,
-    ) -> KernelResult<Option<Plan>> {
+    pub fn declarative_metadata_scan_plan(&self, engine: &dyn Engine) -> Result<Option<Plan>> {
         run_workflow_with_engine!(engine, |channel| {
             self.declarative_metadata_scan_plan_with_channel(channel)
         })
@@ -1520,7 +1511,7 @@ impl Scan {
     async fn declarative_metadata_scan_plan_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<Option<Plan>> {
+    ) -> Result<Option<Plan>> {
         // TODO(#3609): Support connector-supplied timezone in declarative metadata scans.
         require!(
             !table_requires_timestamp_timezone_support(
@@ -1532,6 +1523,7 @@ impl Scan {
                  declarative_metadata_scan_plan on tables with TIMESTAMP partition columns; \
                  use scan_metadata instead"
             )
+            .into()
         );
         #[cfg(feature = "adaptive-metadata-in-dev")]
         self.require_no_checkpoint_action_with_channel(channel, "declarative_metadata_scan_plan")
@@ -1547,6 +1539,7 @@ impl Scan {
             scan_plan::MetadataReplayBase::try_new_with_channel(&self.snapshot, channel, &planner)
                 .await?;
         self.build_metadata_scan_plan_with(base, &planner)
+            .map_err(Into::into)
     }
 
     #[cfg(feature = "declarative-plans")]
@@ -1560,7 +1553,7 @@ impl Scan {
     fn replay_for_scan_metadata(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<ActionsWithCheckpointInfo<Box<dyn KernelResultIterator<ActionsBatch>>>> {
+    ) -> Result<ActionsWithCheckpointInfo<Box<dyn ResultIterator<ActionsBatch>>>> {
         let connector = EngineConnector::new(engine);
         let workflow = workflow!(|channel| self.replay_for_scan_metadata_with_channel(channel));
         let (actions, checkpoint_info) = connector
@@ -1576,9 +1569,8 @@ impl Scan {
     async fn replay_for_scan_metadata_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<
-        ActionsWithCheckpointInfo<impl KernelResultGenerator<ActionsBatch> + 'static + use<>>,
-    > {
+    ) -> Result<ActionsWithCheckpointInfo<impl KernelResultGenerator<ActionsBatch> + 'static + use<>>>
+    {
         let (checkpoint_schema, meta_predicate, physical_stats_read_schema) =
             self.checkpoint_read_options();
         #[cfg(feature = "adaptive-metadata-in-dev")]
@@ -1625,7 +1617,7 @@ impl Scan {
         &self,
         channel: &Channel,
         entry_point: &str,
-    ) -> KernelResult<()> {
+    ) -> Result<()> {
         match self
             .snapshot
             .latest_checkpoint_action_with_channel(channel)
@@ -1635,7 +1627,8 @@ impl Scan {
                 "{entry_point} does not yet read the adaptiveMetadata checkpoint action at version \
                  {}",
                 checkpoint.version()
-            ))),
+            ))
+            .into()),
             None => Ok(()),
         }
     }
@@ -1765,7 +1758,7 @@ impl Scan {
     pub fn parallel_scan_metadata(
         &self,
         engine: Arc<dyn Engine>,
-    ) -> KernelResult<SequentialScanMetadataIterator> {
+    ) -> Result<SequentialScanMetadataIterator> {
         // There is no cancellable variant: distributed cancellation belongs to the engine or
         // connector that owns the remote work.
         let connector = EngineConnector::new(engine.as_ref());
@@ -1801,7 +1794,7 @@ impl Scan {
     async fn parallel_scan_metadata_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<
+    ) -> Result<
         impl KernelResultGenerator<ScanMetadata, KernelResult<AfterSequential>> + 'static + use<>,
     > {
         // TODO(#3609): Support connector-supplied timezone in parallel metadata scans.
@@ -1814,6 +1807,7 @@ impl Scan {
                 "Kernel does not yet support with_timestamp_timezone in parallel_scan_metadata on \
                  tables with TIMESTAMP partition columns; use scan_metadata"
             )
+            .into()
         );
         #[cfg(feature = "adaptive-metadata-in-dev")]
         self.require_no_checkpoint_action_with_channel(channel, "parallel_scan_metadata")
@@ -1865,7 +1859,7 @@ impl Scan {
     pub fn execute(
         &self,
         engine: Arc<dyn Engine>,
-    ) -> KernelResult<impl KernelResultIterator<Box<dyn EngineData>> + use<>> {
+    ) -> Result<impl ResultIterator<Box<dyn EngineData>> + use<>> {
         EngineConnector::new(engine.as_ref())
             .iterate_prepared_result_coroutine(self.execute_workflow())
     }
@@ -1880,13 +1874,13 @@ impl Scan {
     async fn execute_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<impl KernelResultGenerator<Box<dyn EngineData>> + 'static + use<>> {
+    ) -> Result<impl KernelResultGenerator<Box<dyn EngineData>> + 'static + use<>> {
         if self.state_info.skip_row_transforms {
             return Err(KernelError::unsupported(
                 "Scan::execute is not supported when row transforms are disabled by \
                  without_row_transforms or by with_timestamp_timezone on a table with TIMESTAMP \
                  partition columns; use scan_metadata for listing and read data with your own reader",
-            ));
+            ).into());
         }
 
         fn scan_metadata_callback(batches: &mut Vec<state::ScanFile>, file: state::ScanFile) {
@@ -1917,7 +1911,7 @@ impl Scan {
         let result = scan_files_iter
             .map_async(map_async_witness, async move |channel, scan_file| {
                 let scan_file = scan_file?;
-                let file_path = table_root.join(&scan_file.path)?;
+                let file_path = table_root.join(&scan_file.path).map_err(KernelError::from)?;
                 let mut selection_vector = scan_file
                     .dv_info
                     .get_selection_vector_with_channel(channel, &table_root)
@@ -1954,7 +1948,7 @@ impl Scan {
                          bug -- the handler's read_parquet_files must return at least one batch for \
                          each requested file that contains rows.",
                         scan_file.path
-                    )));
+                    )).into());
                 }
 
                 let remainder = page.next.map_or(PageGenerator::Done, PageGenerator::Next);
@@ -1980,7 +1974,7 @@ impl Scan {
                     let mut sv = selection_vector.take();
                     let rest = split_vector(sv.as_mut(), len, None);
                     let result = logical.fold_with(sv, |logical, sv| {
-                        logical.and_then(|data| data.apply_selection_vector(sv))
+                        logical.and_then(|data| data.apply_selection_vector(sv).map_err(Into::into))
                     });
                     selection_vector = rest;
                     result
@@ -2002,7 +1996,7 @@ impl Scan {
         &self,
         engine: Arc<dyn Engine>,
         cancellation_token: Option<CancellationTokenRef>,
-    ) -> KernelResult<impl KernelResultIterator<Box<dyn EngineData>> + use<>> {
+    ) -> Result<impl ResultIterator<Box<dyn EngineData>> + use<>> {
         if let Some(token) = cancellation_token {
             self.execute(Arc::new(CancellableEngine::new(engine.as_ref(), token)))
         } else {
@@ -2047,7 +2041,7 @@ pub fn selection_vector(
     engine: &dyn Engine,
     descriptor: &DeletionVectorDescriptor,
     table_root: &Url,
-) -> KernelResult<Vec<bool>> {
+) -> Result<Vec<bool>> {
     let storage = engine.storage_handler();
     run_workflow_with_storage!(storage.as_ref(), |channel| {
         selection_vector_with_channel(channel, descriptor, table_root)
@@ -2068,7 +2062,7 @@ async fn selection_vector_with_channel(
     channel: &Channel,
     descriptor: &DeletionVectorDescriptor,
     table_root: &Url,
-) -> KernelResult<Vec<bool>> {
+) -> Result<Vec<bool>> {
     let dv_treemap = descriptor.read_with_channel(channel, table_root).await?;
     Ok(deletion_treemap_to_bools(dv_treemap))
 }

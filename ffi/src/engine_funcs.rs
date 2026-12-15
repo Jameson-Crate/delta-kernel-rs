@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use delta_kernel::schema::{DataType, Schema, SchemaRef};
 use delta_kernel::{
-    EngineData, Expression, ExpressionEvaluator, ExpressionRef, FileDataReadResultIterator,
-    KernelError, KernelResult,
+    EngineData, Expression, ExpressionEvaluator, ExpressionRef, KernelError, KernelResult,
+    ResultIterator,
 };
 use delta_kernel_ffi_macros::handle_descriptor;
 use tracing::trace;
@@ -28,7 +28,7 @@ pub struct FileMeta {
 pub struct FileReadResultIterator {
     // Box -> Wrap its unsized content this struct is fixed-size with thin pointers.
     // Item = Box<dyn EngineData>, see above, Vec<bool> -> can become a KernelBoolSlice
-    data: FileDataReadResultIterator,
+    data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
 
     // Also keep a reference to the external engine for its error allocator.
     // Parquet and Json handlers don't hold any reference to the tokio reactor, so the iterator
@@ -49,7 +49,7 @@ impl FileReadResultIterator {
     /// Wrap a kernel `EngineData` iterator (paired with the engine that produced it) into a handle
     /// the engine can drain via [`read_result_next`] and release with [`free_read_result_iter`].
     pub(crate) fn into_handle(
-        data: FileDataReadResultIterator,
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
         engine: Arc<dyn ExternEngine>,
     ) -> Handle<ExclusiveFileReadResultIterator> {
         Box::new(FileReadResultIterator { data, engine }).into()
@@ -88,7 +88,7 @@ fn read_result_next_impl(
         engine_context: NullableCvoid,
         engine_data: Handle<ExclusiveEngineData>,
     ),
-) -> KernelResult<bool> {
+) -> delta_kernel::Result<bool> {
     if let Some(data) = iter.data.next().transpose()? {
         (engine_visitor)(engine_context, data.into());
         Ok(true)
@@ -129,10 +129,10 @@ fn read_parquet_file_impl(
     path: KernelResult<&str>,
     file: &FileMeta,
     physical_schema: Arc<Schema>,
-) -> KernelResult<Handle<ExclusiveFileReadResultIterator>> {
+) -> delta_kernel::Result<Handle<ExclusiveFileReadResultIterator>> {
     let engine = extern_engine.engine();
     let parquet_handler = engine.parquet_handler();
-    let location = Url::parse(path?)?;
+    let location = Url::parse(path?).map_err(KernelError::from)?;
     let delta_fm = delta_kernel::FileMeta {
         location,
         last_modified: file.last_modified,
@@ -142,12 +142,14 @@ fn read_parquet_file_impl(
             .map_err(|_| KernelError::generic_err("unable to convert to FileSize"))?,
     };
     // TODO: Plumb the predicate through the FFI?
-    let data = parquet_handler.read_parquet_files(&[delta_fm], physical_schema, None)?;
-    let res = Box::new(FileReadResultIterator {
-        data,
-        engine: extern_engine,
-    });
-    Ok(res.into())
+    let data = parquet_handler
+        .read_parquet_files(&[delta_fm], physical_schema, None)
+        .map_err(delta_kernel::EngineError::from_legacy)?;
+    let data = data.map(|item| Ok(item.map_err(delta_kernel::EngineError::from_legacy)?));
+    Ok(FileReadResultIterator::into_handle(
+        Box::new(data),
+        extern_engine,
+    ))
 }
 
 // Expression Eval

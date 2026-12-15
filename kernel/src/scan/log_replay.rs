@@ -11,7 +11,7 @@ use super::metrics::ScanMetrics;
 use super::state_info::{ResolvedPhysicalStatsSchemas, StateInfo};
 use super::{COMMIT_READ_SCHEMA, PhysicalPredicate, ScanMetadata, map_to_struct_options};
 #[cfg(test)]
-use crate::KernelResultIterator;
+use crate::ResultIterator;
 use crate::actions::deletion_vector::DeletionVectorDescriptor;
 use crate::coroutine::KernelFuture;
 #[cfg(test)]
@@ -46,7 +46,7 @@ use crate::schema::{
 use crate::struct_patch::{ProjectionStructPatchBuilder, project_struct_preserving_nulls};
 use crate::table_features::ColumnMappingMode;
 use crate::utils::{FoldWithOption as _, require};
-use crate::{Engine, KernelError, KernelResult};
+use crate::{Engine, KernelError, KernelResult, Result};
 
 /// Read-time stats toggles consumed by [`ScanLogReplayProcessor`].
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -166,9 +166,8 @@ pub struct SerializableScanState {
 /// - Action Deduplication: Leverages the [`FileActionDeduplicator`] to ensure that for each unique
 ///   file (identified by its path and deletion vector unique ID), only the latest valid Add action
 ///   is processed.
-/// - Parse-error fallback: If transformation and data skipping return [`KernelError::ParseError`],
-///   deduplicates the raw batch first, then retries transformation and data skipping on the
-///   surviving actions.
+/// - On a [parse error](crate::Error::is_parse_error), deduplicates the raw batch first, then
+///   retries transformation and data skipping on the surviving actions.
 /// - Row StructPatch passthrough: Any user-provided row-level transformation expressions (e.g.
 ///   those derived from projection or filters) are preserved and passed through to the engine,
 ///   which applies them as part of its scan execution logic.
@@ -235,7 +234,7 @@ impl ScanLogReplayProcessor {
         checkpoint_info: CheckpointReadInfo,
         stats_options: ScanStatsOptions,
         partition_values_options: ScanPartitionValuesOptions,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_engine!(engine, |channel| {
             Self::new_with_channel(
                 channel,
@@ -253,7 +252,7 @@ impl ScanLogReplayProcessor {
         checkpoint_info: CheckpointReadInfo,
         stats_options: ScanStatsOptions,
         partition_values_options: ScanPartitionValuesOptions,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let dedup_capacity = state_info.dedup_capacity_hint();
         Self::new_with_seen_files_with_channel(
             channel,
@@ -287,7 +286,7 @@ impl ScanLogReplayProcessor {
         seen_file_keys: HashSet<FileActionKey>,
         stats_options: ScanStatsOptions,
         partition_values_options: ScanPartitionValuesOptions,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_engine!(engine, |channel| {
             Self::new_with_seen_files_with_channel(
                 channel,
@@ -307,7 +306,7 @@ impl ScanLogReplayProcessor {
         seen_file_keys: HashSet<FileActionKey>,
         stats_options: ScanStatsOptions,
         partition_values_options: ScanPartitionValuesOptions,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let CheckpointReadInfo {
             has_stats_parsed,
             has_partition_values_parsed,
@@ -528,7 +527,7 @@ impl ScanLogReplayProcessor {
     pub(crate) fn from_serializable_state(
         engine: &dyn Engine,
         state: SerializableScanState,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         run_workflow_with_engine!(engine, |channel| {
             Self::from_serializable_state_with_channel(channel, state)
         })
@@ -537,7 +536,7 @@ impl ScanLogReplayProcessor {
     pub(crate) async fn from_serializable_state_with_channel(
         channel: &Channel,
         state: SerializableScanState,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         // Deserialize internal state from json
         let internal_state: InternalScanState = serde_json::from_slice(&state.internal_state_blob)
             .map_err(KernelError::MalformedJson)?;
@@ -551,7 +550,8 @@ impl ScanLogReplayProcessor {
                 let Some(predicate_schema) = internal_state.predicate_schema else {
                     return Err(KernelError::generic(
                         "Invalid serialized internal state. Expected predicate schema.",
-                    ));
+                    )
+                    .into());
                 };
                 PhysicalPredicate::Some(predicate, predicate_schema)
             }
@@ -589,7 +589,7 @@ impl ScanLogReplayProcessor {
         channel: &Channel,
         actions: &dyn EngineData,
         is_log_batch: bool,
-    ) -> KernelResult<(Box<dyn EngineData>, Vec<bool>)> {
+    ) -> Result<(Box<dyn EngineData>, Vec<bool>)> {
         let transform = if is_log_batch {
             &self.commit_transform
         } else {
@@ -609,6 +609,7 @@ impl ScanLogReplayProcessor {
                 transformed.len(),
                 actions.len()
             ))
+            .into()
         );
 
         let selection_vector = self
@@ -621,6 +622,7 @@ impl ScanLogReplayProcessor {
                 selection_vector.len(),
                 actions.len()
             ))
+            .into()
         );
         Ok((transformed, selection_vector))
     }
@@ -629,7 +631,7 @@ impl ScanLogReplayProcessor {
         &self,
         channel: &Channel,
         transformed_actions: Box<dyn EngineData>,
-    ) -> KernelResult<Box<dyn EngineData>> {
+    ) -> Result<Box<dyn EngineData>> {
         match &self.stats_output_projection {
             Some(projection) => {
                 channel
@@ -648,7 +650,7 @@ impl ScanLogReplayProcessor {
         dedup_selection: Vec<bool>,
         row_transform_exprs: Vec<Option<ExpressionRef>>,
         active_add_file_sizes: Vec<u64>,
-    ) -> KernelResult<RetryTransformAndDataSkipOutput> {
+    ) -> Result<RetryTransformAndDataSkipOutput> {
         let row_transform_exprs = dedup_selection
             .iter()
             .enumerate()
@@ -967,7 +969,7 @@ async fn build_stats_output_projection_with_channel(
     channel: &Channel,
     input_schema: SchemaRef,
     output_stats_schema: Option<&StructType>,
-) -> KernelResult<Option<ExpressionEvaluatorHandle>> {
+) -> Result<Option<ExpressionEvaluatorHandle>> {
     let input_stats_schema =
         input_schema
             .field(STATS_PARSED_NAME)
@@ -1141,7 +1143,7 @@ impl ScanLogReplayProcessor {
         &self,
         channel: &Channel,
         actions_batch: ActionsBatch,
-    ) -> KernelResult<ScanMetadata> {
+    ) -> Result<ScanMetadata> {
         let ActionsBatch {
             actions,
             is_log_batch,
@@ -1151,6 +1153,7 @@ impl ScanLogReplayProcessor {
             KernelError::generic(
                 "Parallel checkpoint processor may only be applied to checkpoint files"
             )
+            .into()
         );
 
         let mut should_retry_transform_and_data_skip = false;
@@ -1166,7 +1169,7 @@ impl ScanLogReplayProcessor {
                 Ok((transformed_actions, pre_dedup_selection)) => {
                     (Ok(transformed_actions), pre_dedup_selection)
                 }
-                Err(err @ KernelError::ParseError(_, _)) => {
+                Err(err) if err.is_parse_error() => {
                     should_retry_transform_and_data_skip = true;
                     (Err(err), vec![true; actions.len()])
                 }
@@ -1238,7 +1241,7 @@ impl ScanLogReplayProcessor {
         &mut self,
         engine: &dyn Engine,
         actions_batch: ActionsBatch,
-    ) -> KernelResult<ScanMetadata> {
+    ) -> Result<ScanMetadata> {
         run_workflow_with_engine!(engine, |channel| {
             self.process_actions_batch_sequential_with_channel(channel, actions_batch)
         })
@@ -1259,7 +1262,7 @@ impl ScanLogReplayProcessor {
         &mut self,
         channel: &Channel,
         actions_batch: ActionsBatch,
-    ) -> KernelResult<ScanMetadata> {
+    ) -> Result<ScanMetadata> {
         let ActionsBatch {
             actions,
             is_log_batch,
@@ -1287,7 +1290,7 @@ impl ScanLogReplayProcessor {
                 Ok((transformed_actions, pre_dedup_selection)) => {
                     (Ok(transformed_actions), pre_dedup_selection)
                 }
-                Err(err @ KernelError::ParseError(_, _)) => {
+                Err(err) if err.is_parse_error() => {
                     should_retry_transform_and_data_skip = true;
                     (Err(err), vec![true; actions.len()])
                 }
@@ -1361,7 +1364,7 @@ impl ScanLogReplayProcessor {
         &self,
         channel: &Channel,
         batch: &dyn EngineData,
-    ) -> KernelResult<Vec<bool>> {
+    ) -> Result<Vec<bool>> {
         match &self.data_skipping_filter {
             Some(filter) => filter.apply_with_channel(channel, batch).await,
             None => Ok(vec![true; batch.len()]),
@@ -1392,12 +1395,12 @@ pub(crate) fn scan_action_iter<'a, I>(
     checkpoint_info: CheckpointReadInfo,
     stats_options: ScanStatsOptions,
     partition_values_options: ScanPartitionValuesOptions,
-) -> KernelResult<(
-    impl KernelResultIterator<ScanMetadata> + 'a + use<'a, I>,
+) -> Result<(
+    impl ResultIterator<ScanMetadata> + 'a + use<'a, I>,
     Arc<ScanMetrics>,
 )>
 where
-    I: KernelResultIterator<ActionsBatch> + 'a,
+    I: ResultIterator<ActionsBatch> + 'a,
 {
     let connector = EngineConnector::new(engine);
     let workflow = workflow!(|channel| scan_action_iter_with_channel(
@@ -1418,7 +1421,7 @@ pub(super) async fn scan_action_iter_with_channel<'a, G>(
     checkpoint_info: CheckpointReadInfo,
     stats_options: ScanStatsOptions,
     partition_values_options: ScanPartitionValuesOptions,
-) -> KernelResult<(
+) -> Result<(
     impl KernelResultGenerator<ScanMetadata> + 'a + use<'a, G>,
     Arc<ScanMetrics>,
 )>
@@ -1841,7 +1844,7 @@ mod tests {
     #[case::suspended(RowTrackingState::Suspended)]
     fn test_row_commit_version_patch(
         #[case] row_tracking_state: RowTrackingState,
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         let schema: SchemaRef = schema_ref! { nullable "value": INTEGER };
         let state_info = get_state_info(
             schema,
@@ -2043,7 +2046,7 @@ mod tests {
     }
 
     #[test]
-    fn test_serialization_with_timezone() -> KernelResult<()> {
+    fn test_serialization_with_timezone() -> crate::Result<()> {
         let engine = SyncEngine::new();
         let schema = schema_ref! {
             nullable "ts": TIMESTAMP,

@@ -173,7 +173,7 @@ impl<C: UpdateTableClient + 'static> Committer for FfiUCCommitter<C> {
         &self,
         engine: &dyn delta_kernel::Engine,
         commit: delta_kernel::committer::Commit,
-    ) -> KernelResult<delta_kernel::committer::CommitResponse> {
+    ) -> delta_kernel::Result<delta_kernel::committer::CommitResponse> {
         // We hold this guard until the end of the function so we stay in the tokio context until
         // we're done
         let _guard = engine
@@ -202,7 +202,7 @@ impl<C: UpdateTableClient + 'static> Committer for FfiUCCommitter<C> {
         &self,
         engine: &dyn delta_kernel::Engine,
         publish_metadata: delta_kernel::committer::PublishMetadata,
-    ) -> KernelResult<()> {
+    ) -> delta_kernel::Result<()> {
         self.inner.publish(engine, publish_metadata)
     }
 }

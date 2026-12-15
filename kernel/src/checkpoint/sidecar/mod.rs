@@ -11,7 +11,7 @@ use crate::expressions::{
     Expression, ExpressionStructPatchBuilder, Predicate, Scalar, StructData, col, expr, null_lit,
 };
 use crate::schema::{DataType, SchemaRef, StructField, try_schema};
-use crate::{EngineData, FileMeta, FilteredEngineData, KernelError, KernelResult};
+use crate::{EngineData, FileMeta, FilteredEngineData, KernelError, KernelResult, Result};
 
 /// Field names of the `sidecar` action struct.
 const SIDECAR_SCHEMA_PATH: &str = "path";
@@ -34,7 +34,7 @@ pub(super) async fn create_sidecar_action_batch_with_channel(
     channel: &Channel,
     checkpoint_data_schema: &SchemaRef,
     sidecar_metas: &[(String, FileMeta)],
-) -> KernelResult<Option<Box<dyn EngineData>>> {
+) -> Result<Option<Box<dyn EngineData>>> {
     if sidecar_metas.is_empty() {
         return Ok(None);
     }
@@ -50,7 +50,8 @@ pub(super) async fn create_sidecar_action_batch_with_channel(
         return Err(KernelError::internal_error(format!(
             "expected sidecar field to be struct, got {:?}",
             sidecar_field.data_type()
-        )));
+        ))
+        .into());
     };
     let sidecar_fields: Vec<StructField> = sidecar_struct.fields().cloned().collect();
     // Per-row data template (follows checkpoint data schema, all fields null). Each sidecar row is
@@ -106,18 +107,14 @@ struct NonNullRowsPicker {
 }
 
 impl NonNullRowsPicker {
-    async fn pick(
-        &self,
-        channel: &Channel,
-        batch: &dyn EngineData,
-    ) -> KernelResult<Box<dyn EngineData>> {
+    async fn pick(&self, channel: &Channel, batch: &dyn EngineData) -> Result<Box<dyn EngineData>> {
         let transformed = channel
             .evaluate_expression(&self.transform, batch.clone_data())
             .await?;
         let predicate_result = channel
             .evaluate_predicate(&self.null_row_filter, transformed.clone_data())
             .await?;
-        filter_by_predicate(predicate_result, transformed)
+        Ok(filter_by_predicate(predicate_result, transformed)?)
     }
 }
 
@@ -161,7 +158,7 @@ impl SidecarSplitter {
     pub(super) async fn new_with_channel(
         channel: &Channel,
         checkpoint_data_schema: SchemaRef,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         // Derive sidecar output schema from the checkpoint data schema (add + remove only).
         let add_field = checkpoint_data_schema.field(ADD_NAME).ok_or_else(|| {
             KernelError::checkpoint_write(format!(
@@ -176,12 +173,14 @@ impl SidecarSplitter {
         if !add_field.is_nullable() {
             return Err(KernelError::checkpoint_write(format!(
                 "Checkpoint data schema '{ADD_NAME}' field must be nullable"
-            )));
+            ))
+            .into());
         }
         if !remove_field.is_nullable() {
             return Err(KernelError::checkpoint_write(format!(
                 "Checkpoint data schema '{REMOVE_NAME}' field must be nullable"
-            )));
+            ))
+            .into());
         }
         let sidecar_output_schema = Arc::new(try_schema! {
             (add_field),
@@ -278,14 +277,14 @@ impl SidecarSplitter {
         &mut self,
         channel: &Channel,
         checkpoint_data_iter: &mut G,
-    ) -> Option<KernelResult<Box<dyn EngineData>>>
+    ) -> Option<Result<Box<dyn EngineData>>>
     where
-        G: BoundGenerator<Item = KernelResult<FilteredEngineData>, Output = ()> + Unpin,
+        G: BoundGenerator<Item = Result<FilteredEngineData>, Output = ()> + Unpin,
     {
         loop {
             let result = checkpoint_data_iter.next();
             let result = result.await.transpose()?.and_then(std::convert::identity);
-            let batch = match result.and_then(|f| f.apply_selection_vector()) {
+            let batch = match result.and_then(|f| Ok(f.apply_selection_vector()?)) {
                 Ok(b) => b,
                 Err(e) => return Some(Err(e)),
             };
@@ -298,7 +297,8 @@ impl SidecarSplitter {
                 let Ok(mut batches) = self.non_file_action_batches.lock() else {
                     return Some(Err(KernelError::internal_error(
                         "non-file-action batches lock poisoned",
-                    )));
+                    )
+                    .into()));
                 };
                 batches.push(non_file_actions_batch);
             }

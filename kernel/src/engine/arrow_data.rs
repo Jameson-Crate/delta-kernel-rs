@@ -38,10 +38,10 @@ pub struct ArrowEngineData {
     data: RecordBatch,
 }
 
-/// A trait to allow easy conversion from [`EngineData`] to an arrow [``RecordBatch`]. Returns an
-/// error if called on an `EngineData` that is not an `ArrowEngineData`.
-pub trait EngineDataArrowExt {
-    fn try_into_record_batch(self) -> KernelResult<RecordBatch>;
+/// Converts [`EngineData`] or a fallible data batch to an Arrow [`RecordBatch`].
+pub trait EngineDataArrowExt<E = KernelError> {
+    /// Propagates input errors and fails if the data is not [`ArrowEngineData`].
+    fn try_into_record_batch(self) -> KernelResult<RecordBatch, E>;
 }
 
 impl EngineDataArrowExt for Box<dyn EngineData> {
@@ -54,13 +54,9 @@ impl EngineDataArrowExt for Box<dyn EngineData> {
     }
 }
 
-impl EngineDataArrowExt for KernelResult<Box<dyn EngineData>> {
-    fn try_into_record_batch(self) -> KernelResult<RecordBatch> {
-        Ok(self?
-            .into_any()
-            .downcast::<ArrowEngineData>()
-            .map_err(|_| delta_kernel::KernelError::EngineDataType("ArrowEngineData".to_string()))?
-            .into())
+impl<E: From<KernelError>> EngineDataArrowExt<E> for KernelResult<Box<dyn EngineData>, E> {
+    fn try_into_record_batch(self) -> KernelResult<RecordBatch, E> {
+        Ok(self?.try_into_record_batch()?)
     }
 }
 

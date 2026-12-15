@@ -8,7 +8,7 @@ use delta_kernel::engine::arrow_data::EngineDataArrowExt;
 use delta_kernel::parquet::arrow::AsyncArrowWriter;
 use delta_kernel::parquet::arrow::async_writer::AsyncFileWriter;
 use delta_kernel::parquet::errors::Result as ParquetResult;
-use delta_kernel::{ActionReconciliationIterator, KernelError, KernelResult, Snapshot};
+use delta_kernel::{ActionReconciliationIterator, KernelError, Snapshot};
 use delta_kernel_default_engine::DefaultEngineBuilder;
 use delta_kernel_default_engine::executor::tokio::TokioMultiThreadExecutor;
 use futures::future::{BoxFuture, FutureExt};
@@ -48,12 +48,18 @@ async fn write_data<W: AsyncFileWriter>(
     first_batch: &RecordBatch,
     batch_iter: &mut ActionReconciliationIterator,
     parquet_writer: &mut AsyncArrowWriter<W>,
-) -> KernelResult<()> {
-    parquet_writer.write(first_batch).await?;
+) -> delta_kernel::Result<()> {
+    parquet_writer
+        .write(first_batch)
+        .await
+        .map_err(KernelError::from)?;
     for data_res in batch_iter {
         let data = data_res?.apply_selection_vector()?;
         let batch = data.try_into_record_batch()?;
-        parquet_writer.write(&batch).await?;
+        parquet_writer
+            .write(&batch)
+            .await
+            .map_err(KernelError::from)?;
     }
     Ok(())
 }

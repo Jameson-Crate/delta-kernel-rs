@@ -10,18 +10,16 @@ use delta_kernel::arrow::datatypes::SchemaRef as ArrowSchemaRef;
 use delta_kernel::arrow::json::ReaderBuilder;
 use delta_kernel::arrow::record_batch::RecordBatch;
 use delta_kernel::engine::arrow_utils::{
-    build_json_reorder_indices, fixup_json_read, json_arrow_schema, parse_json as arrow_parse_json,
-    to_json_bytes,
+    build_json_reorder_indices, encode_json_write, fixup_json_read, json_arrow_schema,
+    parse_json as arrow_parse_json,
 };
 use delta_kernel::engine_data::FilteredEngineData;
 use delta_kernel::object_store::path::Path;
-use delta_kernel::object_store::{
-    self, DynObjectStore, GetResultPayload, ObjectStoreExt as _, PutMode,
-};
+use delta_kernel::object_store::{DynObjectStore, GetResultPayload, ObjectStoreExt as _};
 use delta_kernel::schema::SchemaRef;
 use delta_kernel::{
-    CancellationTokenRef, EngineData, FileDataReadResultIterator, FileMeta, FileSize, JsonHandler,
-    KernelError, KernelResult, KernelResultIterator, PredicateRef,
+    CancellationTokenRef, EngineData, EngineError, FileDataReadResultIterator, FileMeta, FileSize,
+    JsonHandler, KernelError, KernelResult, PredicateRef, Result, ResultIterator,
 };
 use futures::stream::{self, BoxStream};
 use futures::{StreamExt, TryStreamExt, ready};
@@ -134,22 +132,12 @@ pub(crate) async fn write_json_file_impl(
     path: Url,
     buffer: Vec<u8>,
     overwrite: bool,
-) -> KernelResult<FileSize> {
+) -> Result<FileSize> {
     let size = buffer.len() as FileSize;
-    let put_mode = if overwrite {
-        PutMode::Overwrite
-    } else {
-        PutMode::Create
-    };
-
-    let path = Path::from_url_path(path.path())?;
-    let result = store.put_opts(&path, buffer.into(), put_mode.into()).await;
-    result.map_err(|e| match e {
-        object_store::Error::AlreadyExists { .. } => {
-            KernelError::FileAlreadyExists(path.to_string())
-        }
-        e => e.into(),
-    })?;
+    let path = Path::from_url_path(path.path()).map_err(EngineError::external)?;
+    crate::filesystem::put_impl(store, path, buffer.into(), overwrite)
+        .await
+        .map_err(EngineError::from_legacy)?;
     Ok(size)
 }
 
@@ -197,13 +185,13 @@ impl<E: TaskExecutor> JsonHandler for DefaultJsonHandler<E> {
     fn write_json_file(
         &self,
         path: &Url,
-        data: Box<dyn KernelResultIterator<FilteredEngineData> + '_>,
+        data: Box<dyn ResultIterator<FilteredEngineData> + '_>,
         overwrite: bool,
-    ) -> KernelResult<FileSize> {
+    ) -> Result<FileSize> {
         self.task_executor.block_on(write_json_file_impl(
             self.store.clone(),
             path.clone(),
-            to_json_bytes(data)?,
+            encode_json_write(data)?,
             overwrite,
         ))
     }
@@ -217,7 +205,7 @@ async fn open_json_file(
     file_meta: FileMeta,
 ) -> KernelResult<BoxStream<'static, KernelResult<RecordBatch>>> {
     let path = Path::from_url_path(file_meta.location.path())?;
-    let result = store.get(&path).await?;
+    let result = store.get(&path).await.map_err(KernelError::ObjectStore)?;
     let builder = ReaderBuilder::new(schema)
         .with_batch_size(batch_size)
         .with_coerce_primitive(true);
@@ -241,7 +229,7 @@ async fn open_json_file(
         }
         GetResultPayload::Stream(s) => {
             let mut decoder = builder.build_decoder()?;
-            let mut input = s.map_err(KernelError::from);
+            let mut input = s.map_err(KernelError::ObjectStore);
             let mut buffered = Bytes::new();
             let s = futures::stream::poll_fn(move |cx| {
                 loop {
@@ -293,8 +281,9 @@ mod tests {
     use delta_kernel::object_store::local::LocalFileSystem;
     use delta_kernel::object_store::memory::InMemory;
     use delta_kernel::object_store::{
-        CopyOptions, GetOptions, GetResult, ListResult, MultipartUpload, ObjectMeta, ObjectStore,
-        PutMultipartOptions, PutOptions, PutPayload, PutResult, Result as ObjectStoreResult,
+        self, CopyOptions, GetOptions, GetResult, ListResult, MultipartUpload, ObjectMeta,
+        ObjectStore, PutMultipartOptions, PutOptions, PutPayload, PutResult,
+        Result as ObjectStoreResult,
     };
     use delta_kernel::schema::schema_ref;
     use delta_kernel_default_engine_test_utils::{into_record_batch, string_array_to_engine_data};
@@ -926,12 +915,12 @@ mod tests {
             assert_eq!(json, vec![json!({"dog": "seb"}), json!({"dog": "tia"})]);
         } else {
             // Verify the second write fails with FileAlreadyExists error
-            match result {
-                Err(KernelError::FileAlreadyExists(err_path)) => {
-                    assert_eq!(err_path, object_path.to_string());
-                }
-                _ => panic!("Expected FileAlreadyExists error, got: {result:?}"),
-            }
+            assert!(
+                matches!(result, Err(delta_kernel::Error::Engine(ref e))
+                if matches!(e.condition(), delta_kernel::EngineErrorCondition::FileAlreadyExists { path }
+                    if path == &object_path.to_string())),
+                "{result:?}"
+            );
         }
 
         Ok(())

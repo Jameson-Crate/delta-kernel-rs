@@ -18,7 +18,7 @@ use crate::coroutine::kernel::{
 use crate::log_replay::{ActionsBatch, ParallelLogReplayProcessor};
 use crate::scan::CHECKPOINT_READ_SCHEMA;
 use crate::schema::SchemaRef;
-use crate::{Engine, EngineData, FileMeta, KernelResult, KernelResultIterator};
+use crate::{Engine, EngineData, FileMeta, KernelResult, Result, ResultIterator};
 
 /// Creates generators that process checkpoint leaf files in parallel using a shared processor.
 ///
@@ -49,7 +49,7 @@ impl ParallelPhase {
         processor: P,
         leaf_files: Vec<FileMeta>,
         read_schema: SchemaRef,
-    ) -> KernelResult<impl KernelResultIterator<P::Output>>
+    ) -> Result<impl ResultIterator<P::Output>>
     where
         P: ParallelLogReplayProcessor + Send + Sync + 'static,
         P::Output: Send + 'static,
@@ -65,7 +65,7 @@ impl ParallelPhase {
         processor: P,
         leaf_files: Vec<FileMeta>,
         read_schema: SchemaRef,
-    ) -> KernelResult<impl KernelResultGenerator<P::Output> + 'static + use<P>>
+    ) -> Result<impl KernelResultGenerator<P::Output> + 'static + use<P>>
     where
         P: ParallelLogReplayProcessor + Send + Sync + 'static,
         P::Output: Send + 'static,
@@ -184,7 +184,7 @@ mod tests {
     fn create_processor_with_seen_files(
         engine: &dyn crate::Engine,
         seen_paths: &[&str],
-    ) -> KernelResult<ScanLogReplayProcessor> {
+    ) -> Result<ScanLogReplayProcessor> {
         let state_info = Arc::new(get_simple_state_info(test_schema(), vec![])?);
 
         let seen_file_keys: HashSet<FileActionKey> = seen_paths
@@ -218,9 +218,9 @@ mod tests {
         add_paths: &[&str],
         seen_paths: &[&str],
         expected_paths: &[&str],
-    ) -> KernelResult<()> {
+    ) -> Result<()> {
         let store = Arc::new(InMemory::new());
-        let url = Url::parse("memory:///")?;
+        let url = Url::parse("memory:///").unwrap();
         let engine = SyncEngine::new_with_store(store.clone());
 
         // Create sidecar with add actions
@@ -246,7 +246,7 @@ mod tests {
 
         // Create FileMeta for the sidecar
         let file_meta = FileMeta {
-            location: url.join(sidecar_path)?,
+            location: url.join(sidecar_path).unwrap(),
             last_modified: 0,
             size: get_file_size(&store, sidecar_path).await,
         };
@@ -259,9 +259,11 @@ mod tests {
         )?;
 
         let mut all_paths = parallel.try_fold(Vec::new(), |acc, metadata_res| {
-            metadata_res?.visit_scan_files(acc, |ps: &mut Vec<String>, scan_file| {
-                ps.push(scan_file.path);
-            })
+            metadata_res?
+                .visit_scan_files(acc, |ps: &mut Vec<String>, scan_file| {
+                    ps.push(scan_file.path);
+                })
+                .map_err(crate::Error::from)
         })?;
 
         // Verify results
@@ -274,7 +276,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_parallel_phase_empty_hashmap_all_adds_pass() -> KernelResult<()> {
+    async fn test_parallel_phase_empty_hashmap_all_adds_pass() -> Result<()> {
         run_parallel_phase_test(
             &["file1.parquet", "file2.parquet", "file3.parquet"],
             &[],
@@ -284,7 +286,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_parallel_phase_with_removes_filters_matching_adds() -> KernelResult<()> {
+    async fn test_parallel_phase_with_removes_filters_matching_adds() -> Result<()> {
         run_parallel_phase_test(
             &["file1.parquet", "file2.parquet", "file3.parquet"],
             &["file2.parquet"],
@@ -294,7 +296,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_parallel_phase_all_files_removed() -> KernelResult<()> {
+    async fn test_parallel_phase_all_files_removed() -> Result<()> {
         run_parallel_phase_test(
             &["removed1.parquet", "removed2.parquet"],
             &["removed1.parquet", "removed2.parquet"],
@@ -304,10 +306,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_parallel_phase_multiple_sidecars() -> KernelResult<()> {
+    async fn test_parallel_phase_multiple_sidecars() -> Result<()> {
         // This test uses multiple sidecar files, so we need custom logic
         let store = Arc::new(InMemory::new());
-        let url = Url::parse("memory:///")?;
+        let url = Url::parse("memory:///").unwrap();
         let engine = SyncEngine::new_with_store(store.clone());
 
         // Create two sidecars
@@ -331,12 +333,12 @@ mod tests {
 
         let file_metas = vec![
             FileMeta {
-                location: url.join(sidecar1_path)?,
+                location: url.join(sidecar1_path).unwrap(),
                 last_modified: 0,
                 size: get_file_size(&store, sidecar1_path).await,
             },
             FileMeta {
-                location: url.join(sidecar2_path)?,
+                location: url.join(sidecar2_path).unwrap(),
                 last_modified: 0,
                 size: get_file_size(&store, sidecar2_path).await,
             },
@@ -350,9 +352,11 @@ mod tests {
         )?;
 
         let mut all_paths = parallel.try_fold(Vec::new(), |acc, metadata_res| {
-            metadata_res?.visit_scan_files(acc, |ps: &mut Vec<String>, scan_file| {
-                ps.push(scan_file.path);
-            })
+            metadata_res?
+                .visit_scan_files(acc, |ps: &mut Vec<String>, scan_file| {
+                    ps.push(scan_file.path);
+                })
+                .map_err(crate::Error::from)
         })?;
 
         all_paths.sort();
@@ -373,7 +377,7 @@ mod tests {
         engine: &dyn crate::Engine,
         snapshot: &SnapshotRef,
         predicate: Option<PredicateRef>,
-    ) -> KernelResult<Vec<String>> {
+    ) -> Result<Vec<String>> {
         let scan = snapshot
             .clone()
             .scan_builder()
@@ -382,9 +386,11 @@ mod tests {
         let mut scan_metadata_iter = scan.scan_metadata(engine)?;
 
         let mut paths = scan_metadata_iter.try_fold(Vec::new(), |acc, metadata_res| {
-            metadata_res?.visit_scan_files(acc, |ps: &mut Vec<String>, scan_file: ScanFile| {
-                ps.push(scan_file.path);
-            })
+            metadata_res?
+                .visit_scan_files(acc, |ps: &mut Vec<String>, scan_file: ScanFile| {
+                    ps.push(scan_file.path);
+                })
+                .map_err(crate::Error::from)
         })?;
         paths.sort();
         Ok(paths)
@@ -409,9 +415,11 @@ mod tests {
         let mut sequential = scan.parallel_scan_metadata(engine.clone())?;
 
         let mut all_paths = sequential.try_fold(Vec::new(), |acc, metadata_res| {
-            metadata_res?.visit_scan_files(acc, |ps: &mut Vec<String>, scan_file| {
-                ps.push(scan_file.path);
-            })
+            metadata_res?
+                .visit_scan_files(acc, |ps: &mut Vec<String>, scan_file| {
+                    ps.push(scan_file.path);
+                })
+                .map_err(crate::Error::from)
         })?;
 
         match sequential.finish()? {
@@ -442,7 +450,7 @@ mod tests {
                         let state = final_state.clone();
                         let dispatcher = dispatcher.clone();
 
-                        thread::spawn(move || -> KernelResult<Vec<String>> {
+                        thread::spawn(move || -> Result<Vec<String>> {
                             // Set the dispatcher in this thread to capture logs
                             let _guard = dispatcher.map(|d| tracing::dispatcher::set_default(&d));
 
@@ -455,12 +463,11 @@ mod tests {
                             )?;
 
                             parallel.try_fold(Vec::new(), |acc, metadata_res| {
-                                metadata_res?.visit_scan_files(
-                                    acc,
-                                    |ps: &mut Vec<String>, scan_file| {
+                                metadata_res?
+                                    .visit_scan_files(acc, |ps: &mut Vec<String>, scan_file| {
                                         ps.push(scan_file.path);
-                                    },
-                                )
+                                    })
+                                    .map_err(crate::Error::from)
                             })
                         })
                     })
@@ -1015,13 +1022,15 @@ mod tests {
             .build()?;
         let mut single_node_iter = scan.scan_metadata(engine.as_ref())?;
         let mut expected_paths = single_node_iter.try_fold(Vec::new(), |acc, metadata_res| {
-            metadata_res?.visit_scan_files(acc, |ps: &mut Vec<String>, scan_file| {
-                assert!(
-                    scan_file.stats.is_none(),
-                    "Single-node: scan_file.stats should be None when skip_stats=true"
-                );
-                ps.push(scan_file.path);
-            })
+            metadata_res?
+                .visit_scan_files(acc, |ps: &mut Vec<String>, scan_file| {
+                    assert!(
+                        scan_file.stats.is_none(),
+                        "Single-node: scan_file.stats should be None when skip_stats=true"
+                    );
+                    ps.push(scan_file.path);
+                })
+                .map_err(crate::Error::from)
         })?;
         expected_paths.sort();
 
@@ -1034,13 +1043,15 @@ mod tests {
 
         // Verify stats is None in sequential results and collect paths
         let mut all_paths = sequential.try_fold(Vec::new(), |acc, metadata_res| {
-            metadata_res?.visit_scan_files(acc, |ps: &mut Vec<String>, scan_file| {
-                assert!(
-                    scan_file.stats.is_none(),
-                    "sequential: scan_file.stats should be None when skip_stats=true"
-                );
-                ps.push(scan_file.path);
-            })
+            metadata_res?
+                .visit_scan_files(acc, |ps: &mut Vec<String>, scan_file| {
+                    assert!(
+                        scan_file.stats.is_none(),
+                        "sequential: scan_file.stats should be None when skip_stats=true"
+                    );
+                    ps.push(scan_file.path);
+                })
+                .map_err(crate::Error::from)
         })?;
 
         match sequential.finish()? {
@@ -1051,13 +1062,15 @@ mod tests {
                     ParallelScanMetadataIterator::try_new(engine.clone(), Arc::from(state), files)?;
 
                 let parallel_paths = parallel.try_fold(Vec::new(), |acc, metadata_res| {
-                    metadata_res?.visit_scan_files(acc, |ps: &mut Vec<String>, scan_file| {
-                        assert!(
-                            scan_file.stats.is_none(),
-                            "parallel: scan_file.stats should be None when skip_stats=true"
-                        );
-                        ps.push(scan_file.path);
-                    })
+                    metadata_res?
+                        .visit_scan_files(acc, |ps: &mut Vec<String>, scan_file| {
+                            assert!(
+                                scan_file.stats.is_none(),
+                                "parallel: scan_file.stats should be None when skip_stats=true"
+                            );
+                            ps.push(scan_file.path);
+                        })
+                        .map_err(crate::Error::from)
                 })?;
 
                 all_paths.extend(parallel_paths);

@@ -30,6 +30,8 @@ use crate::utils::FoldWithOption as _;
 use crate::{
     EngineData, FileDataReadResultIterator, FileSize, ParquetHandler, ParquetMultiFileWrite,
 };
+#[cfg(test)]
+use crate::{EngineError, Result, ResultIterator};
 use crate::{FileMeta, KernelResult, KernelResultIterator, ParquetFooter, PredicateRef};
 
 #[cfg(test)]
@@ -99,22 +101,25 @@ impl ParquetHandler for SyncParquetHandler {
     fn write_parquet_file(
         &self,
         location: Url,
-        mut data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<FileSize> {
+        mut data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<FileSize> {
         let first = data.next().ok_or_else(|| {
-            crate::KernelError::generic("Cannot write parquet file with empty data iterator")
+            EngineError::from_legacy(crate::KernelError::generic(
+                "Cannot write parquet file with empty data iterator",
+            ))
         })??;
         let buf = write_one_parquet_file(first, &mut data, usize::MAX)?;
         let size_in_bytes = buf.len() as u64;
-        put_bytes(self.store.as_ref(), &location, buf.into(), true)?;
+        put_bytes(self.store.as_ref(), &location, buf.into(), true)
+            .map_err(EngineError::from_legacy)?;
         Ok(size_in_bytes)
     }
 
     fn write_parquet_files(
         &self,
         write: ParquetMultiFileWrite,
-        mut data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<Vec<(Url, FileSize)>> {
+        mut data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<Vec<(Url, FileSize)>> {
         // Cut files between batches after the advisory row target is reached. Batches are never
         // split.
         let preferred_rows_per_file = write
@@ -125,8 +130,9 @@ impl ParquetHandler for SyncParquetHandler {
         while let Some(first) = data.next() {
             let buf = write_one_parquet_file(first?, &mut data, preferred_rows_per_file - 1)?;
             let size_in_bytes = buf.len() as u64;
-            let location = write.new_file_url()?;
-            put_bytes(self.store.as_ref(), &location, buf.into(), true)?;
+            let location = write.new_file_url().map_err(EngineError::from_legacy)?;
+            put_bytes(self.store.as_ref(), &location, buf.into(), true)
+                .map_err(EngineError::from_legacy)?;
             files.push((location, size_in_bytes));
         }
         Ok(files)
@@ -150,23 +156,24 @@ fn engine_data_to_record_batch(
 #[cfg(test)]
 fn write_one_parquet_file(
     first: Box<dyn EngineData>,
-    data: &mut dyn KernelResultIterator<Box<dyn EngineData>>,
+    data: &mut dyn ResultIterator<Box<dyn EngineData>>,
     rowcount_limit: usize,
-) -> KernelResult<Vec<u8>> {
-    let first = engine_data_to_record_batch(first)?;
+) -> Result<Vec<u8>> {
+    let first = engine_data_to_record_batch(first).map_err(EngineError::from_legacy)?;
     let mut buf = Vec::new();
-    let mut writer = ArrowWriter::try_new_with_options(&mut buf, first.schema(), writer_options())?;
-    writer.write(&first)?;
+    let mut writer = ArrowWriter::try_new_with_options(&mut buf, first.schema(), writer_options())
+        .map_err(EngineError::external)?;
+    writer.write(&first).map_err(EngineError::external)?;
     let mut rows = first.num_rows();
     while rows <= rowcount_limit {
         let Some(batch) = data.next() else {
             break;
         };
-        let batch = engine_data_to_record_batch(batch?)?;
-        writer.write(&batch)?;
+        let batch = engine_data_to_record_batch(batch?).map_err(EngineError::from_legacy)?;
+        writer.write(&batch).map_err(EngineError::external)?;
         rows = rows.saturating_add(batch.num_rows());
     }
-    writer.close()?; // writer must be closed to write the footer
+    writer.close().map_err(EngineError::external)?; // writer must be closed to write the footer
     Ok(buf)
 }
 
@@ -195,7 +202,7 @@ mod tests {
     use crate::arrow::array::{Array, Int64Array, RecordBatch, StringArray};
     use crate::engine::arrow_conversion::TryIntoKernel as _;
 
-    fn test_data_iter() -> Box<dyn KernelResultIterator<Box<dyn EngineData>>> {
+    fn test_data_iter() -> Box<dyn ResultIterator<Box<dyn EngineData>>> {
         let engine_data: Box<dyn EngineData> = Box::new(ArrowEngineData::new(
             RecordBatch::try_from_iter(vec![
                 (
@@ -462,8 +469,7 @@ mod tests {
         ));
 
         let batches = vec![Ok(batch1), Ok(batch2), Ok(batch3)];
-        let data_iter: Box<dyn KernelResultIterator<Box<dyn EngineData>>> =
-            Box::new(batches.into_iter());
+        let data_iter: Box<dyn ResultIterator<Box<dyn EngineData>>> = Box::new(batches.into_iter());
 
         handler.write_parquet_file(url.clone(), data_iter).unwrap();
         assert!(file_path.exists());

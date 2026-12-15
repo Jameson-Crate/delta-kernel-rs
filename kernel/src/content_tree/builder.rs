@@ -25,7 +25,7 @@ use crate::schema::{
     ToSchema as _,
 };
 use crate::transaction::augmented_write_metadata_schema;
-use crate::{Engine, KernelError, KernelResult};
+use crate::{Engine, KernelError, KernelResult, Result};
 
 /// Dotted path of the `stats.numRecords` leaf column, used for column selection and error messages.
 const STATS_NUM_RECORDS: &str = "stats.numRecords";
@@ -107,7 +107,7 @@ pub(crate) fn convert_append_metadata_to_root_entry_batch(
     write_metadata: &dyn EngineData,
     snapshot_id: i64,
     partition_columns: &[String],
-) -> KernelResult<Box<dyn EngineData>> {
+) -> Result<Box<dyn EngineData>> {
     run_workflow_with_engine!(engine, |channel| {
         convert_append_metadata_to_root_entry_batch_with_channel(
             channel,
@@ -123,7 +123,7 @@ async fn convert_append_metadata_to_root_entry_batch_with_channel(
     write_metadata: &dyn EngineData,
     snapshot_id: i64,
     partition_columns: &[String],
-) -> KernelResult<Box<dyn EngineData>> {
+) -> Result<Box<dyn EngineData>> {
     // TODO(#2866): This method doesn't allow for caching standard checks and expressions.
     // we should have some sort of struct wrapper to avoid reconstruction.
 
@@ -133,7 +133,8 @@ async fn convert_append_metadata_to_root_entry_batch_with_channel(
         return Err(KernelError::unsupported(format!(
             "AMT root writes do not yet support partitioned tables; partition columns: \
              {partition_columns:?}"
-        )));
+        ))
+        .into());
     }
 
     // Row tracking guarantees these are assigned, but the evaluator does not enforce the input

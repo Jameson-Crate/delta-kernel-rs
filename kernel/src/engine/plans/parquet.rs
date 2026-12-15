@@ -9,7 +9,7 @@ use crate::plans::{IoOperation, Operation, PlanBuilder, PlanExecutor};
 use crate::schema::SchemaRef;
 use crate::{
     EngineData, FileDataReadResultIterator, FileMeta, FileSize, KernelError, KernelResult,
-    KernelResultIterator, ParquetFooter, ParquetHandler, ParquetMultiFileWrite, PredicateRef,
+    ParquetFooter, ParquetHandler, ParquetMultiFileWrite, PredicateRef, Result, ResultIterator,
 };
 
 /// A [`ParquetHandler`] that delegates to a [`PlanExecutor`].
@@ -53,13 +53,14 @@ impl ParquetHandler for PlanBasedParquetHandler {
     fn write_parquet_file(
         &self,
         location: Url,
-        data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<FileSize> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<FileSize> {
         let Some(fallback) = &self.fallback else {
-            return Err(KernelError::unsupported(
+            return Err(crate::EngineError::from_legacy(KernelError::unsupported(
                 "PlanBasedParquetHandler does not support write_parquet_file yet, and no fallback \
                  handler is configured",
-            ));
+            ))
+            .into());
         };
         trace!(%location, "PlanBasedParquetHandler delegating write_parquet_file to fallback handler");
         fallback.write_parquet_file(location, data)
@@ -68,13 +69,14 @@ impl ParquetHandler for PlanBasedParquetHandler {
     fn write_parquet_files(
         &self,
         write: ParquetMultiFileWrite,
-        data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<Vec<(Url, FileSize)>> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<Vec<(Url, FileSize)>> {
         let Some(fallback) = &self.fallback else {
-            return Err(KernelError::unsupported(
+            return Err(crate::EngineError::from_legacy(KernelError::unsupported(
                 "PlanBasedParquetHandler does not support write_parquet_files yet, and no fallback \
                  handler is configured",
-            ));
+            ))
+            .into());
         };
         trace!(
             directory = %write.directory,

@@ -89,7 +89,7 @@ pub(crate) async fn list_from_impl(
     let stream = store
         .list_with_offset(Some(&prefix), &offset)
         .map(move |meta| {
-            let meta = meta?;
+            let meta = meta.map_err(KernelError::ObjectStore)?;
             let mut location = path.clone();
             // Unlike set_path, this escapes literal '%' characters in object keys.
             location
@@ -146,10 +146,13 @@ pub(crate) async fn read_files_impl(
                 // have to annotate type here or rustc can't figure it out
                 Ok::<bytes::Bytes, KernelError>(reqwest::get(url).await?.bytes().await?)
             } else if let Some(rng) = range {
-                Ok(store.get_range(&path, rng).await?)
+                Ok(store
+                    .get_range(&path, rng)
+                    .await
+                    .map_err(KernelError::ObjectStore)?)
             } else {
-                let result = store.get(&path).await?;
-                Ok(result.bytes().await?)
+                let result = store.get(&path).await.map_err(KernelError::ObjectStore)?;
+                Ok(result.bytes().await.map_err(KernelError::ObjectStore)?)
             }
         }
     });
@@ -168,17 +171,14 @@ pub(crate) async fn copy_atomic_impl(
     // Read source file then write atomically with PutMode::Create. Note that a GET/PUT is not
     // necessarily atomic, but since the source file is immutable, we aren't exposed to the
     // possibility of source file changing while we do the PUT.
-    let data = store.get(&src_path).await?.bytes().await?;
-    store
-        .put_opts(&dest_path, data.into(), PutMode::Create.into())
+    let data = store
+        .get(&src_path)
         .await
-        .map_err(|e| match e {
-            object_store::Error::AlreadyExists { .. } => {
-                KernelError::FileAlreadyExists(dest_path.into())
-            }
-            e => e.into(),
-        })?;
-    Ok(())
+        .map_err(KernelError::ObjectStore)?
+        .bytes()
+        .await
+        .map_err(KernelError::ObjectStore)?;
+    put_impl(store, dest_path, data, false).await
 }
 
 /// Native async implementation for put
@@ -193,11 +193,10 @@ pub(crate) async fn put_impl(
     } else {
         PutMode::Create
     };
-    let result = store.put_opts(&path, data.into(), put_mode.into()).await;
-    result.map_err(|e| match e {
-        object_store::Error::AlreadyExists { .. } => KernelError::FileAlreadyExists(path.into()),
-        e => e.into(),
-    })?;
+    store
+        .put_opts(&path, data.into(), put_mode.into())
+        .await
+        .map_err(KernelError::ObjectStore)?;
     Ok(())
 }
 
@@ -212,12 +211,26 @@ async fn delete_impl(store: Arc<DynObjectStore>, path: Path) -> KernelResult<()>
 
 /// Native async implementation for head
 pub(crate) async fn head_impl(store: Arc<DynObjectStore>, url: Url) -> KernelResult<FileMeta> {
-    let meta = store.head(&Path::from_url_path(url.path())?).await?;
+    let meta = store
+        .head(&Path::from_url_path(url.path())?)
+        .await
+        .map_err(KernelError::ObjectStore)?;
     Ok(FileMeta {
         location: url,
         last_modified: meta.last_modified.timestamp_millis(),
         size: meta.size,
     })
+}
+
+// Delay the imperative API's path-only conversion so native replies retain the store error.
+pub(crate) fn legacy_storage_error(error: KernelError) -> KernelError {
+    match error {
+        KernelError::ObjectStore(object_store::Error::AlreadyExists { path, .. }) => {
+            KernelError::FileAlreadyExists(path)
+        }
+        KernelError::ObjectStore(source) => source.into(),
+        other => other,
+    }
 }
 
 impl<E: TaskExecutor> StorageHandler for ObjectStoreStorageHandler<E> {
@@ -269,18 +282,23 @@ impl<E: TaskExecutor> StorageHandler for ObjectStoreStorageHandler<E> {
         let path = Path::from_url_path(path.path())?;
         self.task_executor
             .block_on(put_impl(self.inner.clone(), path, data, overwrite))
+            .map_err(legacy_storage_error)
     }
 
     fn copy_atomic(&self, src: &Url, dest: &Url) -> KernelResult<()> {
         let src_path = Path::from_url_path(src.path())?;
         let dest_path = Path::from_url_path(dest.path())?;
         let future = copy_atomic_impl(self.inner.clone(), src_path, dest_path);
-        self.task_executor.block_on(future)
+        self.task_executor
+            .block_on(future)
+            .map_err(legacy_storage_error)
     }
 
     fn head(&self, path: &Url) -> KernelResult<FileMeta> {
         let future = head_impl(self.inner.clone(), path.clone());
-        self.task_executor.block_on(future)
+        self.task_executor
+            .block_on(future)
+            .map_err(legacy_storage_error)
     }
 
     fn delete(&self, path: &Url) -> KernelResult<()> {

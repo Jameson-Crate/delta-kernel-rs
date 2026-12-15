@@ -1255,7 +1255,7 @@ mod tests {
     #[case::with_tags(Some(HashMap::from([("k".to_string(), "v".to_string())])))]
     fn test_checkpoint_action_write_then_read_round_trip(
         #[case] sidecar_tags: Option<HashMap<String, String>>,
-    ) -> KernelResult<()> {
+    ) -> crate::Result<()> {
         let action = CheckpointAction {
             version: 7,
             content_root: ContentRoot {

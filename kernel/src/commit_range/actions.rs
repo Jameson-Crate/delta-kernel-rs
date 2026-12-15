@@ -17,7 +17,7 @@ use crate::path::ParsedLogPath;
 use crate::schema::{SchemaRef, lazy_schema_ref};
 use crate::table_configuration::{InCommitTimestampEnablement, TableConfiguration};
 use crate::table_features::{Operation, ensure_table_can_be_read};
-use crate::{Engine, EngineData, FileDataReadResultIterator, KernelError, KernelResult, Version};
+use crate::{Engine, EngineData, KernelError, KernelResult, Result, ResultIterator, Version};
 
 /// A Delta log action kind.
 ///
@@ -76,7 +76,7 @@ impl CommitAction {
         read_schema: SchemaRef,
         seed_protocol: Option<Protocol>,
         seed_metadata: Option<Metadata>,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         let timestamp = log_path.location.last_modified;
         let mut this = Self {
             table_root,
@@ -132,10 +132,7 @@ impl CommitAction {
     /// Read the commit header projected to `[protocol, metadata, commitInfo]`, overlay any
     /// `Protocol` / `Metadata` the commit carries onto `self` (a `None` extraction does NOT clear
     /// the inherited value), and return the commit's `inCommitTimestamp` if present.
-    async fn read_commit_header_with_channel(
-        &mut self,
-        channel: &Channel,
-    ) -> KernelResult<Option<i64>> {
+    async fn read_commit_header_with_channel(&mut self, channel: &Channel) -> Result<Option<i64>> {
         let json_iter = channel
             .read_json_files(
                 slice::from_ref(&self.log_path.location),
@@ -229,7 +226,10 @@ impl CommitAction {
     ///
     /// Batches contain raw actions exactly as recorded in the commit JSON; no column-mapping
     /// translation is applied.
-    pub fn get_actions(&self, engine: &dyn Engine) -> KernelResult<FileDataReadResultIterator> {
+    pub fn get_actions(
+        &self,
+        engine: &dyn Engine,
+    ) -> Result<Box<dyn ResultIterator<Box<dyn EngineData>>>> {
         let connector = EngineConnector::new(engine);
         let actions = connector.iterate_prepared_result_coroutine(self.get_actions_workflow())?;
         Ok(Box::new(actions))
@@ -246,7 +246,7 @@ impl CommitAction {
     async fn get_actions_generator(
         &self,
         channel: &Channel,
-    ) -> KernelResult<impl KernelResultGenerator<Box<dyn EngineData>> + 'static + use<>> {
+    ) -> Result<impl KernelResultGenerator<Box<dyn EngineData>> + 'static + use<>> {
         let actions = channel.prepare_json_files(
             slice::from_ref(&self.log_path.location),
             self.read_schema.clone(),

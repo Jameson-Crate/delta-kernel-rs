@@ -142,7 +142,7 @@ use crate::snapshot::SnapshotRef;
 use crate::table_configuration::TableConfiguration;
 use crate::table_features::TableFeature;
 use crate::table_properties::TableProperties;
-use crate::{Engine, EngineData, FileMeta, KernelError, KernelResult, version_as_i64};
+use crate::{Engine, EngineData, FileMeta, KernelError, KernelResult, Result, version_as_i64};
 
 pub(crate) mod collation_stats;
 mod sidecar;
@@ -382,7 +382,7 @@ impl CheckpointWriter {
     pub(crate) async fn try_new_with_channel(
         snapshot: SnapshotRef,
         channel: &Channel,
-    ) -> KernelResult<Self> {
+    ) -> Result<Self> {
         snapshot
             .table_configuration()
             .ensure_read_write_supported()?;
@@ -459,10 +459,7 @@ impl CheckpointWriter {
     // 3. Reads actions from the log segment and deduplicates via reconciliation
     // 4. Applies stats transforms (COALESCE/drop) to each reconciled batch
     // 5. Chains the checkpoint metadata action for V2 checkpoints
-    pub fn checkpoint_data(
-        &self,
-        engine: &dyn Engine,
-    ) -> KernelResult<ActionReconciliationIterator> {
+    pub fn checkpoint_data(&self, engine: &dyn Engine) -> Result<ActionReconciliationIterator> {
         self.checkpoint_data_with_schema(engine)
             .map(|(data, _)| data)
     }
@@ -487,7 +484,7 @@ impl CheckpointWriter {
     fn checkpoint_data_with_schema(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<(ActionReconciliationIterator, SchemaRef)> {
+    ) -> Result<(ActionReconciliationIterator, SchemaRef)> {
         let connector = EngineConnector::new(engine);
         let workflow = workflow!(|channel| self.checkpoint_data_impl(channel));
         let (data, (state, output_schema)) = connector
@@ -504,7 +501,7 @@ impl CheckpointWriter {
     async fn checkpoint_data_impl(
         &self,
         channel: &Channel,
-    ) -> KernelResult<(
+    ) -> Result<(
         impl KernelResultGenerator<ActionReconciliationBatch> + 'static + use<>,
         SchemaRef,
     )> {
@@ -522,7 +519,7 @@ impl CheckpointWriter {
             self.snapshot.table_configuration().dv_normalization_root(),
         );
         let mut checkpoint_data = actions
-            .map(move |batch| processor.process_actions_batch(batch?))
+            .map(move |batch| Ok(processor.process_actions_batch(batch?)?))
             .filter_ok(HasSelectionVector::has_selected_rows)
             .attach_to(channel);
 
@@ -611,7 +608,7 @@ impl CheckpointWriter {
         self,
         engine: &dyn Engine,
         last_checkpoint_stats: &LastCheckpointHintStats,
-    ) -> KernelResult<()> {
+    ) -> Result<()> {
         run_workflow_with_engine!(engine, |channel| {
             self.finalize_with_channel(channel, last_checkpoint_stats)
         })
@@ -630,7 +627,7 @@ impl CheckpointWriter {
         self,
         channel: &Channel,
         last_checkpoint_stats: &LastCheckpointHintStats,
-    ) -> KernelResult<()> {
+    ) -> Result<()> {
         // Skip writing `_last_checkpoint` if the existing hint already points to a newer
         // checkpoint, to avoid regressing the hint.
         let checkpoint_version = self.snapshot.version();
@@ -673,7 +670,7 @@ impl CheckpointWriter {
         &self,
         engine: &dyn Engine,
         file_actions_per_sidecar_hint: usize,
-    ) -> KernelResult<WrittenCheckpointInfo> {
+    ) -> Result<WrittenCheckpointInfo> {
         run_workflow_with_engine!(engine, |channel| {
             self.write_v2_checkpoint_with_sidecars_with_channel(
                 channel,
@@ -686,7 +683,7 @@ impl CheckpointWriter {
         &self,
         channel: &Channel,
         file_actions_per_sidecar_hint: usize,
-    ) -> KernelResult<WrittenCheckpointInfo> {
+    ) -> Result<WrittenCheckpointInfo> {
         let (actions, output_schema) = self.checkpoint_data_impl(channel).await?;
         let (data_iter, iter_state) = ActionReconciliationState::with_shared_state(actions);
 
@@ -774,7 +771,7 @@ impl CheckpointWriter {
     pub(crate) fn write_checkpoint_without_sidecars(
         &self,
         engine: &dyn Engine,
-    ) -> KernelResult<WrittenCheckpointInfo> {
+    ) -> Result<WrittenCheckpointInfo> {
         run_workflow_with_engine!(engine, |channel| {
             self.write_checkpoint_without_sidecars_with_channel(channel)
         })
@@ -785,12 +782,12 @@ impl CheckpointWriter {
     pub(crate) async fn write_checkpoint_without_sidecars_with_channel(
         &self,
         channel: &Channel,
-    ) -> KernelResult<WrittenCheckpointInfo> {
+    ) -> Result<WrittenCheckpointInfo> {
         let checkpoint_path = self.checkpoint_path()?;
         let (actions, _) = self.checkpoint_data_impl(channel).await?;
         let (data_iter, state) = ActionReconciliationState::with_shared_state(actions);
-        let lazy_data = data_iter
-            .map(|r: KernelResult<FilteredEngineData>| r.and_then(|f| f.apply_selection_vector()));
+        let lazy_data =
+            data_iter.map(|r: Result<FilteredEngineData>| Ok(r?.apply_selection_vector()?));
         let lazy_data = StaticCoroutine::from_generator(lazy_data);
         let main_size = channel
             .write_parquet_file(checkpoint_path.clone(), lazy_data)
@@ -832,7 +829,7 @@ impl CheckpointWriter {
         &self,
         engine: &dyn Engine,
         schema: &SchemaRef,
-    ) -> KernelResult<ActionReconciliationBatch> {
+    ) -> Result<ActionReconciliationBatch> {
         run_workflow_with_engine!(engine, |channel| {
             self.create_checkpoint_metadata_batch_with_channel(channel, schema)
         })
@@ -842,7 +839,7 @@ impl CheckpointWriter {
         &self,
         channel: &Channel,
         schema: &SchemaRef,
-    ) -> KernelResult<ActionReconciliationBatch> {
+    ) -> Result<ActionReconciliationBatch> {
         // Build the checkpointMetadata struct value. `tags` is left unset (null) since kernel
         // does not currently emit checkpoint tags.
         let checkpoint_metadata_value: Scalar = CheckpointMetadata {
@@ -879,7 +876,7 @@ impl CheckpointWriter {
     fn checkpoint_schema_context(
         snapshot: &SnapshotRef,
         engine: &dyn Engine,
-    ) -> KernelResult<CheckpointSchemaContext> {
+    ) -> Result<CheckpointSchemaContext> {
         run_workflow_with_engine!(engine, |channel| {
             Self::checkpoint_schema_context_with_channel(snapshot, channel)
         })
@@ -889,7 +886,7 @@ impl CheckpointWriter {
     async fn checkpoint_schema_context_with_channel(
         snapshot: &SnapshotRef,
         channel: &Channel,
-    ) -> KernelResult<CheckpointSchemaContext> {
+    ) -> Result<CheckpointSchemaContext> {
         let tc = snapshot.table_configuration();
         let config = StatsTransformConfig::from_table_properties(snapshot.table_properties());
 
@@ -970,7 +967,7 @@ pub(crate) fn create_last_checkpoint_data(
     actions_counter: i64,
     add_actions_counter: i64,
     size_in_bytes: i64,
-) -> KernelResult<Box<dyn EngineData>> {
+) -> Result<Box<dyn EngineData>> {
     run_workflow_with_engine!(engine, |channel| create_last_checkpoint_data_with_channel(
         channel,
         version,
@@ -987,7 +984,7 @@ pub(crate) async fn create_last_checkpoint_data_with_channel(
     actions_counter: i64,
     add_actions_counter: i64,
     size_in_bytes: i64,
-) -> KernelResult<Box<dyn EngineData>> {
+) -> Result<Box<dyn EngineData>> {
     let data = channel.create_many(
         LAST_CHECKPOINT_SCHEMA.clone(),
         vec![vec![
@@ -1021,7 +1018,7 @@ async fn build_written_checkpoint_info_with_channel(
     written_size: u64,
     sidecar_sizes_sum: u64,
     sidecar_count: u64,
-) -> KernelResult<WrittenCheckpointInfo> {
+) -> Result<WrittenCheckpointInfo> {
     let file_meta = channel.head(checkpoint_path).await?;
     verify_written_size(checkpoint_path, written_size, file_meta.size)?;
     let total_size_in_bytes = file_meta

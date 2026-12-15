@@ -38,7 +38,7 @@ use crate::unit_test_utils::TestCancellationToken;
 use crate::unit_test_utils::recording_reads::{Read, RecordingReads};
 use crate::{
     CancellationTokenRef, Engine, EngineData, FileDataReadResultIterator, FileMeta, FileSize,
-    KernelResult, KernelResultIterator, ParquetFooter, ParquetHandler, PredicateRef, Snapshot,
+    KernelResult, ParquetFooter, ParquetHandler, PredicateRef, ResultIterator, Snapshot,
 };
 
 #[cfg(feature = "adaptive-metadata-in-dev")]
@@ -645,7 +645,7 @@ fn test_without_row_transforms_scan_metadata_surfaces_deletion_vectors() {
     );
 }
 
-fn get_files_for_scan(scan: Scan, engine: &dyn Engine) -> KernelResult<Vec<String>> {
+fn get_files_for_scan(scan: Scan, engine: &dyn Engine) -> Result<Vec<String>> {
     let scan_metadata_iter = scan.scan_metadata(engine)?;
     fn scan_metadata_callback(paths: &mut Vec<String>, scan_file: ScanFile) {
         paths.push(scan_file.path.to_string());
@@ -826,7 +826,7 @@ fn scan_metadata_from_cancels_cached_metadata_consumption() {
         .unwrap();
 
     token.cancel();
-    assert!(matches!(metadata.next(), Some(Err(KernelError::Cancelled))));
+    assert!(matches!(metadata.next(), Some(Err(err)) if err.is_cancelled()));
 }
 
 #[rstest]
@@ -897,8 +897,8 @@ fn scan_metadata_from_binds_token_to_new_reads(
 
     if pre_cancelled {
         let cancelled = match result {
-            Err(KernelError::Cancelled) => true,
-            Ok(mut metadata) => matches!(metadata.next(), Some(Err(KernelError::Cancelled))),
+            Err(err) if err.is_cancelled() => true,
+            Ok(mut metadata) => matches!(metadata.next(), Some(Err(err)) if err.is_cancelled()),
             Err(_) => false,
         };
         assert!(cancelled, "pre-cancelled scan must report cancellation");
@@ -1068,10 +1068,11 @@ fn test_missing_column_row_group_skipping() {
 }
 
 #[test_log::test]
-fn test_scan_with_checkpoint() -> KernelResult<()> {
+fn test_scan_with_checkpoint() -> Result<()> {
     let path = std::fs::canonicalize(PathBuf::from(
         "./tests/data/with_checkpoint_no_last_checkpoint/",
-    ))?;
+    ))
+    .unwrap();
 
     let url = url::Url::from_directory_path(path).unwrap();
     let engine = SyncEngine::new();
@@ -1140,7 +1141,7 @@ fn test_scan_metadata_with_stats_columns() {
     let scan_metadata_results: Vec<_> = scan
         .scan_metadata(engine.as_ref())
         .unwrap()
-        .collect::<KernelResult<Vec<_>>>()
+        .collect::<Result<Vec<_>>>()
         .unwrap();
 
     assert!(
@@ -1919,8 +1920,8 @@ impl ParquetHandler for RecordingParquetHandler {
     fn write_parquet_file(
         &self,
         location: url::Url,
-        data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<FileSize> {
+        data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<FileSize> {
         self.inner.write_parquet_file(location, data)
     }
 }
@@ -2075,7 +2076,7 @@ fn test_all_struct_parses_json_commit_stats() {
     for scan_metadata in scan
         .scan_metadata(engine.as_ref())
         .unwrap()
-        .collect::<KernelResult<Vec<_>>>()
+        .collect::<Result<Vec<_>>>()
         .unwrap()
     {
         let (underlying_data, selection_vector) = scan_metadata.scan_files.into_parts();
@@ -2164,7 +2165,7 @@ fn test_skip_stats_disables_data_skipping() {
     let scan_metadata_results: Vec<_> = scan
         .scan_metadata(engine.as_ref())
         .unwrap()
-        .collect::<KernelResult<Vec<_>>>()
+        .collect::<Result<Vec<_>>>()
         .unwrap();
 
     let mut selected_file_count = 0;
@@ -2198,7 +2199,7 @@ fn test_with_stats_last_call_wins() {
     for scan_metadata in scan
         .scan_metadata(engine.as_ref())
         .unwrap()
-        .collect::<KernelResult<Vec<_>>>()
+        .collect::<Result<Vec<_>>>()
         .unwrap()
     {
         let (underlying_data, _) = scan_metadata.scan_files.into_parts();
@@ -2229,7 +2230,7 @@ fn test_default_stats_options_no_struct_output() {
     let scan_metadata_results: Vec<_> = scan
         .scan_metadata(engine.as_ref())
         .unwrap()
-        .collect::<KernelResult<Vec<_>>>()
+        .collect::<Result<Vec<_>>>()
         .unwrap();
 
     assert!(
@@ -2844,8 +2845,8 @@ impl ParquetHandler for EmptyParquetHandler {
     fn write_parquet_file(
         &self,
         _location: url::Url,
-        _data: Box<dyn KernelResultIterator<Box<dyn EngineData>>>,
-    ) -> KernelResult<FileSize> {
+        _data: Box<dyn ResultIterator<Box<dyn EngineData>>>,
+    ) -> Result<FileSize> {
         unimplemented!()
     }
 }
@@ -2937,7 +2938,7 @@ mod scan_metadata_completed_tests {
         let results: Vec<_> = scan
             .scan_metadata(engine.as_ref())
             .unwrap()
-            .collect::<Result<Vec<_>, _>>()
+            .collect::<std::result::Result<Vec<_>, _>>()
             .unwrap();
         (reporter, guard, results.len())
     }

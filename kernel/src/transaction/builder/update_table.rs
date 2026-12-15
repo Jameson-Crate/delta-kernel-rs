@@ -23,7 +23,7 @@ use crate::transaction::{
     ExecutionMode, Imperative, Transaction, UpdateTable, UpdateTableOperation,
 };
 use crate::utils::{current_time_ms, require};
-use crate::{Engine, KernelError, KernelResult};
+use crate::{Engine, KernelError, KernelResult, Result};
 
 /// Configures DML and schema-changing DDL transactions against an existing table.
 ///
@@ -221,7 +221,7 @@ impl<MODE: ExecutionMode> TransactionBuilder<UpdateTable, MODE> {
     /// Schema changes are rejected when `icebergCompatV2`, `icebergCompatV3`, or
     /// `allowColumnDefaults` is enabled, or when the table has generated columns. This applies to
     /// standalone ALTER TABLE transactions and schema evolution during data-changing writes.
-    pub fn build(self, engine: &dyn Engine) -> KernelResult<Transaction<UpdateTable, MODE>> {
+    pub fn build(self, engine: &dyn Engine) -> Result<Transaction<UpdateTable, MODE>> {
         run_workflow_with_engine!(engine, |channel| self.build_with_channel(channel))
     }
 
@@ -233,10 +233,7 @@ impl<MODE: ExecutionMode> TransactionBuilder<UpdateTable, MODE> {
         static_workflow!(|channel| self.build_with_channel(channel))
     }
 
-    async fn build_with_channel(
-        self,
-        channel: &Channel,
-    ) -> KernelResult<Transaction<UpdateTable, MODE>> {
+    async fn build_with_channel(self, channel: &Channel) -> Result<Transaction<UpdateTable, MODE>> {
         self.validate()?;
         let transaction = try_new_update_table_with_channel(self, channel).await?;
         transaction.validate_domain_metadata_operations()?;
@@ -304,7 +301,7 @@ impl<MODE: ExecutionMode> TransactionBuilder<UpdateTable, MODE> {
 async fn try_new_update_table_with_channel<MODE: ExecutionMode>(
     builder: UpdateTableTransactionBuilder<MODE>,
     channel: &Channel,
-) -> KernelResult<Transaction<UpdateTable, MODE>> {
+) -> Result<Transaction<UpdateTable, MODE>> {
     let TransactionBuilder {
         common_state,
         local_state,
@@ -664,7 +661,7 @@ mod tests {
             .unwrap_err();
 
         assert!(
-            matches!(&error, KernelError::InvalidTransactionState(message)
+            matches!(&error, crate::Error::Kernel(KernelError::InvalidTransactionState(message))
             if message == &format!("custom operation name '{operation}' is reserved"))
         );
         Ok(())
@@ -787,7 +784,7 @@ mod tests {
         if operation == UpdateTableOperation::AlterTable {
             let error = result.unwrap_err();
             assert!(
-                matches!(&error, KernelError::InvalidTransactionState(message)
+                matches!(&error, crate::Error::Kernel(KernelError::InvalidTransactionState(message))
                 if message == "ALTER TABLE requires at least one schema change")
             );
         } else {
@@ -836,7 +833,9 @@ mod tests {
             let error = result.unwrap_err();
             let expected =
                 format!("Schema changes are not yet supported on tables with {feature} enabled");
-            assert!(matches!(&error, KernelError::Unsupported(message) if message == &expected));
+            assert!(
+                matches!(&error, crate::Error::Kernel(KernelError::Unsupported(message)) if message == &expected)
+            );
         } else {
             let transaction = result.expect("supported schema changes must build successfully");
             assert_eq!(transaction.operation, operation.into());
@@ -978,7 +977,10 @@ mod tests {
         };
 
         let error = builder.build(engine.as_ref()).unwrap_err();
-        assert!(matches!(&error, KernelError::InvalidTransactionState(_)));
+        assert!(matches!(
+            &error,
+            crate::Error::Kernel(KernelError::InvalidTransactionState(_))
+        ));
         assert!(error.to_string().contains(expected), "{error}");
         Ok(())
     }
@@ -1042,7 +1044,7 @@ mod tests {
             .commit(engine.as_ref(), &FileSystemCommitter)
             .unwrap_err();
         assert!(
-            matches!(&error, KernelError::InvalidTransactionState(message)
+            matches!(&error, crate::Error::Kernel(KernelError::InvalidTransactionState(message))
             if message == "ALTER TABLE cannot include data-file actions")
         );
         Ok(())
@@ -1063,7 +1065,7 @@ mod tests {
         if data_change {
             let error = result.unwrap_err();
             assert!(
-                matches!(&error, KernelError::InvalidTransactionState(message)
+                matches!(&error, crate::Error::Kernel(KernelError::InvalidTransactionState(message))
                 if message == "ALTER TABLE requires data_change to be false")
             );
         } else {
@@ -1090,7 +1092,7 @@ mod tests {
             .commit(engine.as_ref(), &FileSystemCommitter)
             .unwrap_err();
         assert!(
-            matches!(&error, KernelError::InvalidTransactionState(message)
+            matches!(&error, crate::Error::Kernel(KernelError::InvalidTransactionState(message))
             if message == "ALTER TABLE requires data_change to be false")
         );
         Ok(())
@@ -1162,7 +1164,10 @@ mod tests {
         }
 
         let error = builder.build(engine.as_ref()).unwrap_err();
-        assert!(matches!(&error, KernelError::InvalidTransactionState(_)));
+        assert!(matches!(
+            &error,
+            crate::Error::Kernel(KernelError::InvalidTransactionState(_))
+        ));
         assert!(error.to_string().contains(expected), "{error}");
         Ok(())
     }

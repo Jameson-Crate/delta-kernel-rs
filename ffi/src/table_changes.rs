@@ -8,7 +8,7 @@ use delta_kernel::coroutine::kernel::iterate_prepared_result_coroutine_with_engi
 use delta_kernel::engine::arrow_data::EngineDataArrowExt;
 use delta_kernel::table_changes::TableChanges;
 use delta_kernel::table_changes::scan::TableChangesScan;
-use delta_kernel::{EngineData, KernelError, KernelResult, KernelResultIterator, Version};
+use delta_kernel::{EngineData, KernelError, KernelResult, ResultIterator, Version};
 use delta_kernel_ffi_macros::handle_descriptor;
 use tracing::{debug, trace};
 use url::Url;
@@ -233,7 +233,7 @@ pub unsafe extern "C" fn table_changes_scan_physical_schema(
     table_changes_scan.physical_schema().clone().into()
 }
 
-type TableChangesData = Mutex<Box<dyn KernelResultIterator<Box<dyn EngineData>>>>;
+type TableChangesData = Mutex<Box<dyn ResultIterator<Box<dyn EngineData>>>>;
 
 pub struct ScanTableChangesIterator {
     data: TableChangesData,
@@ -270,7 +270,7 @@ pub unsafe extern "C" fn table_changes_scan_execute(
 fn table_changes_scan_execute_impl(
     table_changes_scan: &TableChangesScan,
     engine: Arc<dyn ExternEngine>,
-) -> KernelResult<Handle<SharedScanTableChangesIterator>> {
+) -> delta_kernel::Result<Handle<SharedScanTableChangesIterator>> {
     let workflow = table_changes_scan.execute_workflow();
     let table_changes_iter =
         iterate_prepared_result_coroutine_with_engine(engine.engine().as_ref(), workflow)?;
@@ -314,7 +314,7 @@ pub unsafe extern "C" fn scan_table_changes_next(
 
 fn scan_table_changes_next_impl(
     data: &ScanTableChangesIterator,
-) -> KernelResult<*mut ArrowFFIData> {
+) -> delta_kernel::Result<*mut ArrowFFIData> {
     let mut data = data
         .data
         .lock()
@@ -328,7 +328,7 @@ fn scan_table_changes_next_impl(
 
     let batch_struct_array: StructArray = record_batch.into();
     let array_data: ArrayData = batch_struct_array.into_data();
-    let (out_array, out_schema) = to_ffi(&array_data)?;
+    let (out_array, out_schema) = to_ffi(&array_data).map_err(KernelError::from)?;
     Ok(Box::into_raw(Box::new(ArrowFFIData {
         array: out_array,
         schema: out_schema,
@@ -494,7 +494,7 @@ mod tests {
     fn read_scan(
         scan: &TableChangesScan,
         engine: Arc<dyn Engine>,
-    ) -> KernelResult<Vec<RecordBatch>> {
+    ) -> delta_kernel::Result<Vec<RecordBatch>> {
         let scan_results = scan.execute(engine)?;
         scan_results
             .map(EngineDataArrowExt::try_into_record_batch)
@@ -650,8 +650,7 @@ mod tests {
                 engine.into_inner().engine(),
             )
         };
-        let batches: Vec<RecordBatch> = batches.into_iter().flatten().collect();
-        let filtered_batches: Vec<RecordBatch> = filter_batches(batches);
+        let filtered_batches = filter_batches(batches.unwrap());
 
         let table_schema = get_batch_schema();
         let expected = &ArrowEngineData::new(RecordBatch::try_new(
@@ -796,8 +795,7 @@ mod tests {
                 engine.into_inner().engine(),
             )
         };
-        let batches: Vec<RecordBatch> = batches.into_iter().flatten().collect();
-        let filtered_batches: Vec<RecordBatch> = filter_batches(batches);
+        let filtered_batches = filter_batches(batches.unwrap());
 
         let table_schema = schema_ref! {
             nullable "id": INTEGER,

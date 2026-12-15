@@ -23,7 +23,7 @@ use crate::scan::metrics::ScanMetrics;
 use crate::schema::{DataType, PrimitiveType, SchemaRef, lazy_schema_ref, schema_ref};
 use crate::table_configuration::TableConfiguration;
 use crate::utils::require;
-use crate::{EngineData, KernelError, KernelResult, RowVisitor as _};
+use crate::{EngineData, KernelError, Result, RowVisitor as _};
 
 pub(crate) mod stats_schema;
 #[cfg(test)]
@@ -374,7 +374,7 @@ impl DataSkippingFilter {
         &self,
         channel: &Channel,
         batch: &dyn EngineData,
-    ) -> KernelResult<Vec<bool>> {
+    ) -> Result<Vec<bool>> {
         let start_time = Instant::now();
         let batch_len = batch.len();
 
@@ -388,6 +388,7 @@ impl DataSkippingFilter {
                 file_stats.len(),
                 batch_len
             ))
+            .into()
         );
 
         let skipping_predicate = channel
@@ -400,6 +401,7 @@ impl DataSkippingFilter {
                 skipping_predicate.len(),
                 batch_len
             ))
+            .into()
         );
 
         let selection_vector = channel
@@ -413,6 +415,7 @@ impl DataSkippingFilter {
                 selection_vector.len(),
                 batch_len
             ))
+            .into()
         );
 
         let mut visitor = SelectionVectorVisitor::default();

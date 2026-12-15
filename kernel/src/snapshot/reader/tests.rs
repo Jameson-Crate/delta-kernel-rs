@@ -12,7 +12,7 @@ use crate::metrics::MetricEvent;
 use crate::unit_test_utils::{
     CapturingReporter, TestCancellationToken, install_thread_local_metrics_reporter,
 };
-use crate::{CancellationTokenRef, KernelError, Snapshot};
+use crate::{CancellationTokenRef, Snapshot};
 
 /// Per-call cancellation neither inherits a completed build token nor alters ordinary reads.
 #[test]
@@ -31,7 +31,7 @@ fn reader_cancellation_siblings_are_independent_and_release_their_tokens() {
         snapshot
             .reader()
             .get_app_id_version_with_cancellation("my-app", &engine, Some(token)),
-        Err(KernelError::Cancelled)
+        Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled)
     ));
     assert!(weak.upgrade().is_none());
     assert_eq!(
@@ -64,7 +64,7 @@ fn unscoped_reader_preserves_engine_cancellation() {
     let engine = CancellableEngine::new(&engine, Arc::new(TestCancellationToken::cancelled()));
     assert!(matches!(
         snapshot.reader().get_app_id_version("my-app", &engine),
-        Err(KernelError::Cancelled)
+        Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled)
     ));
 }
 
@@ -102,8 +102,12 @@ fn reader_crc_cache_respects_completeness(
         Some(Arc::new(TestCancellationToken::cancelled()) as CancellationTokenRef),
     );
     if partial && !hit {
-        assert!(matches!(domain, Err(KernelError::Cancelled)));
-        assert!(matches!(transaction, Err(KernelError::Cancelled)));
+        assert!(
+            matches!(domain, Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled))
+        );
+        assert!(
+            matches!(transaction, Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled))
+        );
     } else {
         assert_eq!(domain.unwrap(), hit.then(|| r#"{"key":"value"}"#.into()));
         assert_eq!(transaction.unwrap(), hit.then_some(42));

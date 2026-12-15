@@ -22,8 +22,8 @@ use crate::path::LogRoot;
 use crate::schema::SchemaRef;
 use crate::utils::require;
 #[cfg(test)]
-use crate::{Engine, KernelResultIterator};
-use crate::{KernelError, KernelResult};
+use crate::{Engine, ResultIterator};
+use crate::{KernelError, Result};
 
 /// The action kinds a read schema may ask a checkpoint action for.
 const CHECKPOINT_ACTION_KINDS: &[&str] = &[
@@ -38,8 +38,7 @@ const CHECKPOINT_ACTION_KINDS: &[&str] = &[
 /// A type-erased generator of checkpoint batches. The per-kind readers return it so that they share
 /// one type, and so that those with `impl IntoIterator` row arguments need not capture them in a
 /// `use<..>` list.
-type ActionBatchGenerator =
-    Box<dyn Generator<Request, Item = KernelResult<ActionsBatch>, Output = ()>>;
+type ActionBatchGenerator = Box<dyn Generator<Request, Item = Result<ActionsBatch>, Output = ()>>;
 
 /// Reads the actions `read_schema` asks for from `checkpoint`, as checkpoint batches
 /// (`is_log_batch = false`) matching `read_schema`. `log_root` resolves the action's file
@@ -54,7 +53,7 @@ pub(crate) fn read_checkpoint_action(
     checkpoint: &CheckpointAction,
     log_root: &LogRoot,
     read_schema: SchemaRef,
-) -> KernelResult<Box<dyn KernelResultIterator<ActionsBatch>>> {
+) -> Result<Box<dyn ResultIterator<ActionsBatch>>> {
     let actions = iterate_prepared_result_coroutine_with_engine!(engine, |channel| {
         read_checkpoint_action_generator(channel, checkpoint, log_root, read_schema)
     });
@@ -66,7 +65,7 @@ pub(crate) async fn read_checkpoint_action_generator(
     checkpoint: &CheckpointAction,
     log_root: &LogRoot,
     read_schema: SchemaRef,
-) -> KernelResult<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
+) -> Result<impl KernelResultGenerator<ActionsBatch> + 'static + use<>> {
     if let Some(other) = read_schema
         .fields()
         .map(|field| field.name().as_str())
@@ -75,7 +74,8 @@ pub(crate) async fn read_checkpoint_action_generator(
         return Err(KernelError::unsupported(format!(
             "reading `{other}` actions from an adaptiveMetadata checkpoint action is not yet \
              supported"
-        )));
+        ))
+        .into());
     }
     let mut streams = Vec::new();
     for field in read_schema.fields() {
@@ -143,7 +143,7 @@ async fn read_tree_adds_generator(
     checkpoint: &CheckpointAction,
     log_root: &LogRoot,
     read_schema: SchemaRef,
-) -> KernelResult<ActionBatchGenerator> {
+) -> Result<ActionBatchGenerator> {
     // TODO(#3320): the content tree does not yet carry partition values, so its adds would read
     // with empty `partitionValues`.
     let partition_columns = checkpoint.metadata().partition_columns();
@@ -153,6 +153,7 @@ async fn read_tree_adds_generator(
             "reading adds from a partitioned adaptiveMetadata checkpoint action is not yet \
              supported; partition columns: {partition_columns:?}"
         ))
+        .into()
     );
     let ctx = ReadContext {
         table_root: log_root.table_root().clone(),
@@ -189,7 +190,7 @@ async fn inline_actions_generator(
     source: SchemaRef,
     rows: impl IntoIterator<Item = impl Into<Scalar>>,
     read_schema: SchemaRef,
-) -> KernelResult<ActionBatchGenerator> {
+) -> Result<ActionBatchGenerator> {
     let rows: Vec<_> = rows.into_iter().map(|row| vec![row.into()]).collect();
     if rows.is_empty() {
         return Ok(generator::empty().into_boxed());
@@ -211,7 +212,7 @@ async fn inline_and_sidecar_actions_generator(
     rows: impl IntoIterator<Item = impl Into<Scalar>>,
     sidecars: &[Sidecar],
     read_schema: SchemaRef,
-) -> KernelResult<ActionBatchGenerator> {
+) -> Result<ActionBatchGenerator> {
     let inline =
         inline_actions_generator(channel, action, source.clone(), rows, read_schema.clone())
             .await?;
@@ -327,7 +328,7 @@ mod tests {
         checkpoint: &CheckpointAction,
         commit_schema: SchemaRef,
         checkpoint_schema: SchemaRef,
-    ) -> KernelResult<Vec<BatchPaths>> {
+    ) -> crate::Result<Vec<BatchPaths>> {
         log_segment
             .read_actions_with_checkpoint_action(
                 engine,
@@ -627,7 +628,9 @@ mod tests {
             &log_root(),
             CHECKPOINT_READ_SCHEMA.clone(),
         );
-        assert!(matches!(result, Err(KernelError::Cancelled)));
+        assert!(
+            matches!(result, Err(crate::Error::Engine(ref e)) if matches!(e.condition(), crate::EngineErrorCondition::Cancelled))
+        );
     }
 
     #[test]

@@ -180,7 +180,10 @@ mod tests {
             .write_json_file(&location, Box::new(std::iter::empty()), false)
             .expect_err("write_json_file has no plan-execution path and no fallback");
         assert!(
-            matches!(err, delta_kernel::KernelError::Unsupported(_)),
+            matches!(err, delta_kernel::Error::Engine(ref e)
+                if matches!(std::error::Error::source(e)
+                    .and_then(|source| source.downcast_ref::<delta_kernel::KernelError>()),
+                    Some(delta_kernel::KernelError::Unsupported(_)))),
             "expected an unsupported error, got: {err:?}",
         );
 

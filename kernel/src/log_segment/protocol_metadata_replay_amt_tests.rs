@@ -1375,7 +1375,10 @@ async fn snapshot_on_checkpoint_reads_last_manifest_commit_from_commit_file(
     if delete_commit_file {
         // TODO(#3683): when the checkpoint is a standalone checkpoint, read lastManifestCommit
         // from it instead of failing on the missing commit file.
-        assert!(matches!(result, Err(KernelError::MissingVersion(0))));
+        assert!(matches!(
+            result,
+            Err(crate::Error::Kernel(KernelError::MissingVersion(0)))
+        ));
     } else {
         assert_eq!(
             result.unwrap(),

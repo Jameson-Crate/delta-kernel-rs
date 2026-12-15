@@ -31,7 +31,7 @@ use delta_kernel::actions::Protocol;
 use delta_kernel::coroutine::kernel::{
     Channel, StaticWorkflow, run_workflow_with_engine, static_workflow,
 };
-use delta_kernel::{Engine, KernelError, KernelResult, Snapshot, SnapshotRef};
+use delta_kernel::{Engine, KernelError, Result, Snapshot, SnapshotRef};
 use unity_catalog_delta_client_api::{
     CreateTableRequest, Protocol as WireProtocol, StorageCredential,
 };
@@ -119,7 +119,7 @@ pub fn build_uc_create_table_request(
     snapshot: &Snapshot,
     engine: &dyn Engine,
     table_name: impl Into<String>,
-) -> KernelResult<CreateTableRequest> {
+) -> Result<CreateTableRequest> {
     let table_name = table_name.into();
     run_workflow_with_engine!(engine, |channel| {
         build_uc_create_table_request_impl(snapshot, channel, table_name)
@@ -141,13 +141,14 @@ async fn build_uc_create_table_request_impl(
     snapshot: &Snapshot,
     channel: &Channel,
     table_name: String,
-) -> KernelResult<CreateTableRequest> {
+) -> Result<CreateTableRequest> {
     if snapshot.version() != 0 {
         return Err(KernelError::generic(format!(
             "build_uc_create_table_request is only valid for version 0 (table creation) \
              snapshots, but snapshot is at version {}",
             snapshot.version()
-        )));
+        ))
+        .into());
     }
 
     let columns = serde_json::to_value(snapshot.schema().as_ref())

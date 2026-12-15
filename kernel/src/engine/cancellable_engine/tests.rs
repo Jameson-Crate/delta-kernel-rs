@@ -25,8 +25,9 @@ use crate::unit_test_utils::{
 };
 use crate::utils::try_parse_uri;
 use crate::{
-    CancellationTokenRef, Engine, EngineData, Error, FileMeta, FileSlice, FilteredEngineData,
-    KernelError, KernelResult, KernelResultIterator, Snapshot, SnapshotReader, StorageHandler,
+    CancellationTokenRef, Engine, EngineData, EngineErrorCondition, Error, FileMeta, FileSlice,
+    FilteredEngineData, KernelError, KernelResult, KernelResultIterator, Snapshot, SnapshotReader,
+    StorageHandler,
 };
 
 /// Handler entry point selected for a read.
@@ -254,7 +255,7 @@ fn cancelled_snapshot_reports_correlated_failure_with_metered_handlers(
         .with_correlation_id("cancelled-snapshot")
         .build(engine.as_ref());
     assert!(
-        matches!(result, Err(Error::Kernel(KernelError::Cancelled))),
+        matches!(result, Err(Error::Engine(ref error)) if *error.condition() == EngineErrorCondition::Cancelled),
         "{result:?}"
     );
 
@@ -502,7 +503,9 @@ fn snapshot_reads_keep_builder_token(
     let events = reads.events.lock().unwrap();
     assert!(events.contains(&read));
     if cancel {
-        assert!(matches!(result, Err(Error::Kernel(KernelError::Cancelled))));
+        assert!(
+            matches!(result, Err(Error::Engine(ref error)) if *error.condition() == EngineErrorCondition::Cancelled)
+        );
         assert_eq!(events.last(), Some(&read));
     } else if incremental {
         assert_eq!(result.unwrap().version(), 1);
@@ -524,7 +527,9 @@ fn discovery_keeps_builder_token(#[case] read: Read) {
     let token: CancellationTokenRef = reads.token.clone();
     let result = Snapshot::builder_for("tests/data/table-without-dv-small")
         .build_with_cancellation(&reads.engine(), Some(token));
-    assert!(matches!(result, Err(Error::Kernel(KernelError::Cancelled))));
+    assert!(
+        matches!(result, Err(Error::Engine(ref error)) if *error.condition() == EngineErrorCondition::Cancelled)
+    );
     assert_eq!(reads.events.lock().unwrap().last(), Some(&read));
 }
 
@@ -536,7 +541,7 @@ fn completed_snapshot_does_not_retain_build_scope() {
     assert!(matches!(
         Snapshot::builder_for("tests/data/table-without-dv-small")
             .build_with_cancellation(&engine, Some(cancelled)),
-        Err(Error::Kernel(KernelError::Cancelled))
+        Err(Error::Engine(ref error)) if *error.condition() == EngineErrorCondition::Cancelled
     ));
     let token: CancellationTokenRef = Arc::new(TestCancellationToken::default());
     let weak = Arc::downgrade(&token);
@@ -619,7 +624,7 @@ fn post_build_metadata_reads_inherit_operation_token(
     if cancelled {
         reads.token.cancel();
     }
-    let load = |reader: &SnapshotReader<'_>, engine: &dyn Engine| -> KernelResult<()> {
+    let load = |reader: &SnapshotReader<'_>, engine: &dyn Engine| -> crate::Result<()> {
         match read {
             MetadataRead::Domain => assert_eq!(
                 reader.get_domain_metadata("test", engine)?,
@@ -684,7 +689,10 @@ fn post_build_metadata_reads_inherit_operation_token(
         }
     };
     if cancelled {
-        assert!(matches!(result, Err(KernelError::Cancelled)), "{result:?}");
+        assert!(
+            matches!(result, Err(Error::Engine(ref error)) if *error.condition() == EngineErrorCondition::Cancelled),
+            "{result:?}"
+        );
     } else {
         result.unwrap();
     }
@@ -711,7 +719,10 @@ fn reader_cancellation_during_replay_persists_across_reads(
         &reads.engine(),
         Some(reads.token.clone() as CancellationTokenRef),
     );
-    assert!(matches!(result, Err(KernelError::Cancelled)), "{result:?}");
+    assert!(
+        matches!(result, Err(Error::Engine(ref error)) if *error.condition() == EngineErrorCondition::Cancelled),
+        "{result:?}"
+    );
     assert_eq!(reads.events.lock().unwrap().last(), Some(&boundary));
 
     let result = snapshot

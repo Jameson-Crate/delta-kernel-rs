@@ -24,7 +24,9 @@ use crate::schema::{ColumnNamesAndTypes, DataType};
 use crate::snapshot::SnapshotRef;
 use crate::table_features::Operation;
 use crate::utils::require;
-use crate::{Engine, EngineData, FileMeta, KernelError, KernelResult, PredicateRef, Version};
+use crate::{
+    Engine, EngineData, FileMeta, KernelError, KernelResult, PredicateRef, Result, Version,
+};
 
 /// Builder for an incremental scan over `(base_version, target_version]`. Construct via
 /// [`crate::Snapshot::incremental_scan_builder`] and drive with
@@ -107,7 +109,7 @@ impl IncrementalScanBuilder {
     ///   references a column absent from the table schema.
     /// - `Err` if the target snapshot's protocol contains an unsupported reader feature.
     /// - `Err` if the engine fails to open the commit stream.
-    pub fn build(self, engine: &dyn Engine) -> KernelResult<Option<IncrementalScanStream>> {
+    pub fn build(self, engine: &dyn Engine) -> Result<Option<IncrementalScanStream>> {
         let connector = EngineConnector::new(engine);
         let stream = connector.drive(self.build_workflow())?;
         Ok(stream.map(|stream| IncrementalScanStream {
@@ -123,7 +125,7 @@ impl IncrementalScanBuilder {
     async fn build_with_channel(
         self,
         channel: &Channel,
-    ) -> KernelResult<Option<IncrementalScanCoroutine>> {
+    ) -> Result<Option<IncrementalScanCoroutine>> {
         // TODO(#2493): the version validation, the snapshot-commit-list extraction and
         // clipping below, and the "snapshot covers the range" check should all be replaced
         // by a single `CommitRangeBuilder::from_snapshot(...).build(engine)` call once
@@ -135,6 +137,7 @@ impl IncrementalScanBuilder {
                 "IncrementalScanBuilder: base_version ({}) must be less than target_version ({})",
                 self.base_version, target_version
             ))
+            .into()
         );
         // TODO(#3702): Support returning parsed partition values in incremental scans.
         require!(
@@ -142,6 +145,7 @@ impl IncrementalScanBuilder {
             KernelError::unsupported(
                 "Kernel does not yet support returning parsed partition values in incremental scans"
             )
+            .into()
         );
         // Resolve the predicate into an Add-side skipping strategy up front so `build` can
         // fail fast on a malformed predicate (e.g. references to unknown columns), rather
@@ -226,10 +230,7 @@ impl IncrementalScanBuilder {
     /// constructed. [`AddSkipping::SkipAll`] when the predicate statically excludes every file
     /// ([`PhysicalPredicate::StaticSkipAll`]); the stream still reports Removes but yields no
     /// live Adds. [`AddSkipping::Filter`] carries the reusable [`DataSkippingFilter`].
-    async fn resolve_add_skipping_with_channel(
-        &self,
-        channel: &Channel,
-    ) -> KernelResult<AddSkipping> {
+    async fn resolve_add_skipping_with_channel(&self, channel: &Channel) -> Result<AddSkipping> {
         let Some(predicate) = self.predicate.as_ref() else {
             return Ok(AddSkipping::KeepAll);
         };
@@ -313,12 +314,9 @@ struct IncrementalScanState<A> {
 
 impl<G> IncrementalScanState<G>
 where
-    G: BoundGenerator<Item = KernelResult<Box<dyn EngineData>>, Output = ()> + Unpin,
+    G: BoundGenerator<Item = Result<Box<dyn EngineData>>, Output = ()> + Unpin,
 {
-    async fn advance(
-        &mut self,
-        channel: &Channel,
-    ) -> KernelResult<Option<KernelResult<FilteredEngineData>>> {
+    async fn advance(&mut self, channel: &Channel) -> Result<Option<Result<FilteredEngineData>>> {
         if self.errored {
             return Ok(None);
         }
@@ -375,7 +373,7 @@ impl<A: KernelResultGenerator<Box<dyn EngineData>>> IncrementalScanState<A> {
         self,
         channel: &'a Channel,
     ) -> IncrementalScanState<
-        impl BoundGenerator<Item = KernelResult<Box<dyn EngineData>>, Output = ()> + Unpin + 'a,
+        impl BoundGenerator<Item = Result<Box<dyn EngineData>>, Output = ()> + Unpin + 'a,
     >
     where
         A: 'a,
@@ -396,7 +394,7 @@ impl<A: KernelResultGenerator<Box<dyn EngineData>>> IncrementalScanState<A> {
 
 /// Connector-driven incremental scan over `(base_version, target_version]`.
 pub type IncrementalScanCoroutine =
-    StaticCoroutine<KernelResult<FilteredEngineData>, KernelResult<IncrementalScanSummary>>;
+    StaticCoroutine<Result<FilteredEngineData>, KernelResult<IncrementalScanSummary>>;
 type IncrementalScanEngineIterator = EngineResultCoroutineIterator<
     'static,
     FilteredEngineData,
@@ -404,7 +402,7 @@ type IncrementalScanEngineIterator = EngineResultCoroutineIterator<
 >;
 
 impl Iterator for IncrementalScanStream {
-    type Item = KernelResult<FilteredEngineData>;
+    type Item = Result<FilteredEngineData>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.inner.next()
@@ -417,24 +415,20 @@ impl IncrementalScanStream {
     /// data structure they prefer.
     ///
     /// # Errors
-    /// - [`KernelError::IOError`], [`KernelError::ObjectStore`], or [`KernelError::Reqwest`] on
-    ///   transient I/O while reading commit JSONs. Retryable by rebuilding the stream.
-    /// - [`KernelError::FileNotFound`] if a commit was vacuumed between
-    ///   [`IncrementalScanBuilder::build`] and stream consumption. Rebuilding will likely return
-    ///   `Ok(None)` (commits unavailable); fall back to [`crate::Snapshot::scan_builder`].
-    /// - [`KernelError::MalformedJson`] or [`KernelError::Arrow`] (default-engine) on commit JSON
-    ///   corruption. Not retryable.
+    /// Rebuild the stream after a transient engine failure. If the engine reports
+    /// [`FileNotFound`](crate::EngineErrorCondition::FileNotFound) because a commit was vacuumed,
+    /// rebuilding may return `Ok(None)`. Fall back to [`crate::Snapshot::scan_builder`].
     /// - [`KernelError::Generic`] on malformed `deletionVector` fields in a commit row, or on
     ///   "cannot finish a stream that previously errored" when a terminal method is called after a
     ///   prior `next()` returned `Err`. Rebuild to retry the latter; the former indicates table
     ///   corruption.
-    pub fn into_summary(mut self) -> KernelResult<IncrementalScanSummary> {
+    pub fn into_summary(mut self) -> Result<IncrementalScanSummary> {
         // Drain anything the consumer didn't pull. `self.next()` propagates errors via
         // `Some(Err(_))` and sets `errored`; the `?` below surfaces them.
         for item in self.by_ref() {
             item?;
         }
-        self.inner.into_output()?
+        Ok(self.inner.into_output()??)
     }
 
     /// Eager helper: collect every live Add batch into a [`Vec`], then call
@@ -451,7 +445,7 @@ impl IncrementalScanStream {
     ///
     /// [`into_summary`]: Self::into_summary
     /// [`ActionsBatch`]: crate::log_replay::ActionsBatch
-    pub fn into_listing(mut self) -> KernelResult<IncrementalListing> {
+    pub fn into_listing(mut self) -> Result<IncrementalListing> {
         let mut add_files: Vec<FilteredEngineData> = Vec::new();
         for item in self.by_ref() {
             add_files.push(item?);
@@ -483,7 +477,7 @@ impl IncrementalScanStream {
     pub fn into_summary_against_base_iter<'a>(
         self,
         base_keys: impl IntoIterator<Item = &'a FileActionKey>,
-    ) -> KernelResult<IncrementalScanSummaryAgainstBase> {
+    ) -> Result<IncrementalScanSummaryAgainstBase> {
         let summary = self.into_summary()?;
         let duplicate_adds: HashSet<FileActionKey> = base_keys
             .into_iter()
@@ -516,7 +510,7 @@ impl IncrementalScanStream {
     pub fn into_summary_against_base_closure(
         self,
         base_contains: impl Fn(&FileActionKey) -> bool,
-    ) -> KernelResult<IncrementalScanSummaryAgainstBase> {
+    ) -> Result<IncrementalScanSummaryAgainstBase> {
         let summary = self.into_summary()?;
         let duplicate_adds: HashSet<FileActionKey> = summary
             .live_adds
@@ -549,7 +543,7 @@ impl IncrementalScanStream {
     pub fn into_listing_against_base_iter<'a>(
         mut self,
         base_keys: impl IntoIterator<Item = &'a FileActionKey>,
-    ) -> KernelResult<IncrementalListingAgainstBase> {
+    ) -> Result<IncrementalListingAgainstBase> {
         let mut add_files: Vec<FilteredEngineData> = Vec::new();
         for item in self.by_ref() {
             add_files.push(item?);
@@ -570,7 +564,7 @@ impl IncrementalScanStream {
     pub fn into_listing_against_base_closure(
         mut self,
         base_contains: impl Fn(&FileActionKey) -> bool,
-    ) -> KernelResult<IncrementalListingAgainstBase> {
+    ) -> Result<IncrementalListingAgainstBase> {
         let mut add_files: Vec<FilteredEngineData> = Vec::new();
         for item in self.by_ref() {
             add_files.push(item?);
@@ -698,7 +692,7 @@ async fn process_batch_with_channel(
     live_adds: &mut HashSet<FileActionKey>,
     removes: &mut HashSet<FileActionKey>,
     dv_normalization_root: Option<Url>,
-) -> KernelResult<Option<FilteredEngineData>> {
+) -> Result<Option<FilteredEngineData>> {
     let row_count = batch.len();
     let mut adds_sel = vec![false; row_count];
 

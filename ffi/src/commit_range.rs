@@ -7,7 +7,7 @@ use delta_kernel::coroutine::kernel::{
 use delta_kernel::path::ParsedLogPath;
 use delta_kernel::snapshot::SnapshotRef;
 use delta_kernel::{
-    FileDataReadResultIterator, KernelError, KernelResult, KernelResultIterator, LogPath, Version,
+    KernelError, KernelResult, KernelResultIterator, LogPath, ResultIterator, Version,
 };
 use delta_kernel_ffi_macros::handle_descriptor;
 use url::Url;
@@ -220,7 +220,7 @@ pub unsafe extern "C" fn commit_range_builder_build(
 
 fn commit_range_builder_build_impl(
     builder: FfiCommitRangeBuilder,
-) -> KernelResult<Handle<SharedCommitRange>> {
+) -> delta_kernel::Result<Handle<SharedCommitRange>> {
     let mut kernel_builder = CommitRange::builder_for(builder.table_root, builder.start_version)
         .with_commit_range_validation(builder.commit_range_validation)
         .with_fail_on_data_loss(builder.fail_on_data_loss);
@@ -236,7 +236,8 @@ fn commit_range_builder_build_impl(
     } else {
         return Err(KernelError::MaxCatalogVersion(
             "Max catalog version is required when providing a log tail.".to_string(),
-        ));
+        )
+        .into());
     }
     let range = drive_kernel(builder.engine.as_ref(), kernel_builder.build_workflow())?;
     Ok(Arc::new(range).into())
@@ -383,12 +384,14 @@ pub unsafe extern "C" fn commit_action_get_actions(
 fn commit_action_get_actions_impl(
     commit_action: &CommitAction,
     engine: Arc<dyn ExternEngine>,
-) -> KernelResult<Handle<ExclusiveFileReadResultIterator>> {
+) -> delta_kernel::Result<Handle<ExclusiveFileReadResultIterator>> {
     let workflow = commit_action.get_actions_workflow();
     let actions =
         iterate_prepared_result_coroutine_with_engine(engine.engine().as_ref(), workflow)?;
-    let actions: FileDataReadResultIterator = Box::new(actions);
-    Ok(FileReadResultIterator::into_handle(actions, engine))
+    Ok(FileReadResultIterator::into_handle(
+        Box::new(actions),
+        engine,
+    ))
 }
 
 /// Free a [`CommitAction`].
@@ -401,7 +404,7 @@ pub unsafe extern "C" fn free_commit_action(commit_action: Handle<SharedCommitAc
     unsafe { commit_action.drop_handle() }
 }
 
-type CommitActionIter = Box<dyn KernelResultIterator<CommitAction>>;
+type CommitActionIter = Box<dyn ResultIterator<CommitAction>>;
 
 /// Iterator handle returned by [`commit_range_commits`]. Holds the boxed kernel iterator behind a
 /// mutex (so it is safe to share across threads) plus an engine reference for error allocation.
@@ -528,7 +531,7 @@ fn commit_range_commits_next_impl(
         engine_context: NullableCvoid,
         commit_action: Handle<SharedCommitAction>,
     ),
-) -> KernelResult<bool> {
+) -> delta_kernel::Result<bool> {
     let mut iter = data.lock_iter()?;
     match iter.next().transpose()? {
         Some(commit_action) => {
