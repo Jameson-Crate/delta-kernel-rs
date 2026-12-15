@@ -95,9 +95,9 @@ impl ErrorAllocators {
 
     /// Calls the callback for `error` and returns its pointer unchanged, including NULL.
     ///
-    /// The outer error variant selects the corresponding registered callback, including when a
-    /// Delta error has a Kernel cause. The supplied error information remains valid until the
-    /// selected callback returns.
+    /// Kernel and Delta errors select their corresponding callbacks, including when a Delta error
+    /// has a Kernel cause. Engine errors use the Kernel callback with a generic error retaining
+    /// the engine cause. The supplied error information remains valid until the callback returns.
     ///
     /// # Safety
     ///
@@ -127,7 +127,9 @@ impl ErrorAllocators {
                 };
                 unsafe { (self.allocate_delta_error)(self.context, &descriptor) }
             }
-            error => unsafe { self.allocate_kernel_error(KernelError::generic(error)) },
+            Error::Engine(error) => unsafe {
+                self.allocate_kernel_error(KernelError::generic_err(error))
+            },
         }
     }
 }
@@ -137,7 +139,10 @@ mod tests {
     use std::ffi::c_void;
     use std::sync::Arc;
 
-    use delta_kernel::{DeltaError, DeltaErrorCondition, Engine, Error, KernelError};
+    use delta_kernel::{
+        DeltaError, DeltaErrorCondition, Engine, EngineError, EngineErrorCondition, Error,
+        KernelError,
+    };
     use rstest::rstest;
 
     use super::{DeltaErrorInfo, ErrorAllocators, KernelErrorInfo};
@@ -231,20 +236,36 @@ mod tests {
         EngineResult,
     }
 
+    #[derive(Clone, Copy)]
+    enum ErrorKind {
+        Kernel,
+        Delta(bool),
+        Engine(bool),
+    }
+
     #[rstest]
-    #[case::kernel(None, EntryPoint::Direct)]
-    #[case::kernel_helper(None, EntryPoint::Kernel)]
-    #[case::kernel_result(None, EntryPoint::KernelResult)]
-    #[case::result_kernel(None, EntryPoint::Result)]
-    #[case::result_delta(Some(false), EntryPoint::Result)]
-    #[case::result_delta_with_kernel_source(Some(true), EntryPoint::Result)]
-    #[case::engine_result_kernel(None, EntryPoint::EngineResult)]
-    #[case::engine_result_delta(Some(false), EntryPoint::EngineResult)]
-    #[case::engine_result_delta_with_kernel_source(Some(true), EntryPoint::EngineResult)]
-    #[case::delta(Some(false), EntryPoint::Direct)]
-    #[case::delta_with_kernel_source(Some(true), EntryPoint::Direct)]
+    #[case::kernel(ErrorKind::Kernel, EntryPoint::Direct)]
+    #[case::kernel_helper(ErrorKind::Kernel, EntryPoint::Kernel)]
+    #[case::kernel_result(ErrorKind::Kernel, EntryPoint::KernelResult)]
+    #[case::result_kernel(ErrorKind::Kernel, EntryPoint::Result)]
+    #[case::result_delta(ErrorKind::Delta(false), EntryPoint::Result)]
+    #[case::result_delta_with_kernel_source(ErrorKind::Delta(true), EntryPoint::Result)]
+    #[case::engine_result_kernel(ErrorKind::Kernel, EntryPoint::EngineResult)]
+    #[case::engine_result_delta(ErrorKind::Delta(false), EntryPoint::EngineResult)]
+    #[case::engine_result_delta_with_kernel_source(
+        ErrorKind::Delta(true),
+        EntryPoint::EngineResult
+    )]
+    #[case::delta(ErrorKind::Delta(false), EntryPoint::Direct)]
+    #[case::delta_with_kernel_source(ErrorKind::Delta(true), EntryPoint::Direct)]
+    #[case::engine(ErrorKind::Engine(false), EntryPoint::Direct)]
+    #[case::engine_with_source(ErrorKind::Engine(true), EntryPoint::Direct)]
+    #[case::result_engine(ErrorKind::Engine(false), EntryPoint::Result)]
+    #[case::result_engine_with_source(ErrorKind::Engine(true), EntryPoint::Result)]
+    #[case::engine_result_engine(ErrorKind::Engine(false), EntryPoint::EngineResult)]
+    #[case::engine_result_engine_with_source(ErrorKind::Engine(true), EntryPoint::EngineResult)]
     fn dispatch_copies_diagnostics_and_preserves_callback_pointer(
-        #[case] delta_source: Option<bool>,
+        #[case] kind: ErrorKind,
         #[values(false, true)] fail: bool,
         #[case] entry_point: EntryPoint,
     ) {
@@ -258,14 +279,21 @@ mod tests {
             allocate_kernel_error: kernel,
             allocate_delta_error: delta,
         };
-        let error = match delta_source {
-            None => Error::Kernel(KernelError::MissingVersion(7)),
-            Some(with_source) => DeltaError::for_test(
+        let error = match kind {
+            ErrorKind::Kernel => Error::Kernel(KernelError::MissingVersion(7)),
+            ErrorKind::Delta(with_source) => DeltaError::for_test(
                 DeltaErrorCondition::DeltaVersionsNotContiguous,
                 &["10,12\0東京", "10", "12", "12"],
                 with_source.then(|| Box::new(KernelError::MissingVersion(11)) as _),
             )
             .unwrap()
+            .into(),
+            ErrorKind::Engine(with_source) => EngineError::new(
+                EngineErrorCondition::FileNotFound {
+                    path: "missing\0東京.parquet".into(),
+                },
+                with_source.then(|| Box::new(KernelError::MissingVersion(11)) as _),
+            )
             .into(),
         };
         let expected: Vec<(String, String)> = match &error {
@@ -273,7 +301,11 @@ mod tests {
                 ("code".into(), "MissingVersionError".into()),
                 ("message".into(), error.to_string()),
             ],
-            _ => [
+            Error::Engine(_) => vec![
+                ("code".into(), "GenericError".into()),
+                ("message".into(), "Generic error: file not found: missing\0東京.parquet".into()),
+            ],
+            Error::Delta(_) => [
                 ("condition", "DELTA_VERSIONS_NOT_CONTIGUOUS"),
                 ("sql_state", "KD00C"),
                 ("versionList", "10,12\0東京"),

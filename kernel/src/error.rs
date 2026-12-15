@@ -15,18 +15,22 @@ use crate::table_properties::ParseIntervalError;
 
 mod delta_error;
 mod delta_error_condition;
+mod engine_error;
 
 pub use delta_error::{DeltaError, DeltaErrorParameter};
 pub use delta_error_condition::DeltaErrorCondition;
+pub use engine_error::{EngineError, EngineErrorCondition};
 
 /// An error returned by a Delta Kernel operation.
 #[derive(Debug, thiserror::Error)]
-// TODO(#2630): Remove non_exhaustive once the Engine variant is introduced.
-#[non_exhaustive]
 pub enum Error {
     /// A stable, user-facing Delta failure.
     #[error(transparent)]
     Delta(#[from] DeltaError),
+
+    /// A failure reported by an engine.
+    #[error(transparent)]
+    Engine(#[from] EngineError),
 
     /// A failure represented by a kernel implementation error.
     #[error(transparent)]
@@ -103,11 +107,39 @@ pub(crate) fn add_scalar_path_context(
     }
 }
 
+/// An owned diagnostic source.
+pub type BoxedError = Box<dyn std::error::Error + Send + Sync + 'static>;
+
 /// A result whose error is the top-level [`Error`].
 ///
-/// APIs that can fail with a [`DeltaError`] return this type. Other kernel APIs return
-/// [`KernelResult`]; `?` converts their errors into [`Error::Kernel`].
+/// APIs that can fail with a [`DeltaError`] or [`EngineError`] return this type. Other kernel APIs
+/// return [`KernelResult`]; `?` converts their errors into [`Error::Kernel`].
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// A result whose error is an engine-reported failure.
+///
+/// `?` converts this error into [`Error::Engine`] in functions returning [`Result`].
+pub type EngineResult<T> = std::result::Result<T, EngineError>;
+
+/// A `Send` iterator of [`Result<T>`] items.
+///
+/// Use `impl ResultIterator<T>` for unboxed streams. At `dyn` and stored-iterator
+/// boundaries, erase with `Box<dyn ResultIterator<T>>` (`'static`) or
+/// `Box<dyn ResultIterator<T> + '_>` (borrowed).
+///
+/// ```
+/// use delta_kernel::{Result, ResultIterator};
+///
+/// fn values() -> impl ResultIterator<i32> {
+///     [Ok(1), Ok(2)].into_iter()
+/// }
+///
+/// assert_eq!(values().collect::<Result<Vec<_>>>()?, vec![1, 2]);
+/// # Ok::<(), delta_kernel::Error>(())
+/// ```
+pub trait ResultIterator<T>: Iterator<Item = Result<T>> + Send {}
+
+impl<T, I> ResultIterator<T> for I where I: Iterator<Item = Result<T>> + Send {}
 
 /// A result whose error defaults to [`KernelError`].
 pub type KernelResult<T, E = KernelError> = std::result::Result<T, E>;
