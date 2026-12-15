@@ -26,6 +26,7 @@ redundant_field_names = "allow"
 bytes = "1.10"
 derive_more = { version = "~2.1", default-features = false, features = ["constructor", "from"] }
 prost = { version = "0.13", optional = true }
+reqwest = { version = "0.13", default-features = false, optional = true }
 tracing = "0.1"
 tracing-core = { version = "0.1", optional = true }
 tracing-subscriber = { version = "0.3", optional = true, features = [ "json" ] }
@@ -66,7 +67,7 @@ arrow-59 = ["delta_kernel/arrow-59"]
 
 # Internal feature flag with the shared bits between default-engine-native-tls and
 # default-engine-rustls. Enable one of those two on the FFI crate instead to also pick a TLS backend.
-default-engine-base = ["delta_kernel/default-engine-base", "dep:delta_kernel_default_engine"]
+default-engine-base = ["delta_kernel/default-engine-base", "dep:delta_kernel_default_engine", "dep:reqwest"]
 
 # Declarative plan execution via PlanExecutor trait (experimental).
 #

@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 
 use delta_kernel::snapshot::SnapshotHintError;
-use delta_kernel::{Error, KernelError, KernelResult};
+use delta_kernel::{EngineError, EngineErrorCondition, Error, KernelError, KernelResult};
 use tracing::warn;
 
 use crate::handle::Handle;
@@ -89,6 +89,55 @@ pub enum FFIKernelError {
     TableAlreadyExistsAtPath = 54,
     CommitRangeError = 55,
     InvalidIntervalError = 56,
+}
+
+impl From<&EngineError> for FFIKernelError {
+    fn from(error: &EngineError) -> Self {
+        match error.condition() {
+            EngineErrorCondition::FileNotFound { .. } => Self::FileNotFoundError,
+            EngineErrorCondition::FileAlreadyExists { .. } => Self::FileAlreadyExists,
+            EngineErrorCondition::ParseError { .. } => Self::ParseError,
+            EngineErrorCondition::Cancelled => Self::CancelledError,
+            EngineErrorCondition::Io { .. } => Self::IOErrorError,
+            EngineErrorCondition::External { .. } => std::error::Error::source(error)
+                .map(legacy_engine_code)
+                .unwrap_or(Self::GenericError),
+            _ => Self::GenericError,
+        }
+    }
+}
+
+// The C ABI distinguishes legacy failures that share the External condition in Rust.
+// Only the immediate source identifies the reported failure. Deeper causes may be unrelated.
+fn legacy_engine_code(source: &(dyn std::error::Error + 'static)) -> FFIKernelError {
+    if let Some(error) = source.downcast_ref::<KernelError>() {
+        return error.into();
+    }
+    if source.is::<serde_json::Error>() {
+        return FFIKernelError::MalformedJsonError;
+    }
+    if source.is::<std::io::Error>() {
+        return FFIKernelError::IOErrorError;
+    }
+    #[cfg(feature = "default-engine-base")]
+    {
+        if source.is::<delta_kernel::arrow::error::ArrowError>() {
+            return FFIKernelError::ArrowError;
+        }
+        if source.is::<delta_kernel::parquet::errors::ParquetError>() {
+            return FFIKernelError::ParquetError;
+        }
+        if source.is::<delta_kernel::object_store::Error>() {
+            return FFIKernelError::ObjectStoreError;
+        }
+        if source.is::<delta_kernel::object_store::path::Error>() {
+            return FFIKernelError::ObjectStorePathError;
+        }
+        if source.is::<reqwest::Error>() {
+            return FFIKernelError::ReqwestError;
+        }
+    }
+    FFIKernelError::GenericError
 }
 
 impl From<KernelError> for FFIKernelError {
@@ -417,6 +466,52 @@ impl From<EngineExecError> for KernelError {
 #[cfg(test)]
 mod error_code_tests {
     use super::*;
+
+    #[rstest::rstest]
+    #[case(EngineErrorCondition::FileNotFound { path: "missing".into() }, FFIKernelError::FileNotFoundError)]
+    #[case(
+        EngineErrorCondition::FileAlreadyExists { path: "present".into() },
+        FFIKernelError::FileAlreadyExists
+    )]
+    #[case(EngineErrorCondition::ParseError {
+        value: "abc".into(), data_type: delta_kernel::schema::DataType::LONG
+    }, FFIKernelError::ParseError)]
+    #[case(EngineErrorCondition::Cancelled, FFIKernelError::CancelledError)]
+    #[case(EngineErrorCondition::Io { message: "io".into() }, FFIKernelError::IOErrorError)]
+    #[case(EngineErrorCondition::External { message: "unknown".into() }, FFIKernelError::GenericError)]
+    fn engine_conditions_use_existing_error_codes(
+        #[case] condition: EngineErrorCondition,
+        #[case] expected: FFIKernelError,
+    ) {
+        let error = EngineError::new(condition, None);
+        assert_eq!(FFIKernelError::from(&error), expected);
+    }
+
+    #[rstest::rstest]
+    #[case(KernelError::unsupported("write"), FFIKernelError::UnsupportedError)]
+    #[case(KernelError::MalformedJson(serde_json::from_str::<u8>("bad").unwrap_err()),
+        FFIKernelError::MalformedJsonError)]
+    #[cfg_attr(feature = "default-engine-base", case(
+        KernelError::Arrow(delta_kernel::arrow::error::ArrowError::ComputeError("read".into())),
+        FFIKernelError::ArrowError
+    ))]
+    #[cfg_attr(feature = "default-engine-base", case(
+        KernelError::Parquet(delta_kernel::parquet::errors::ParquetError::General("read".into())),
+        FFIKernelError::ParquetError
+    ))]
+    #[cfg_attr(feature = "default-engine-base", case(
+        KernelError::ObjectStore(delta_kernel::object_store::Error::NotImplemented {
+            operation: "read".into(), implementer: "test".into(),
+        }),
+        FFIKernelError::ObjectStoreError
+    ))]
+    fn external_engine_errors_keep_legacy_codes(
+        #[case] source: KernelError,
+        #[case] expected: FFIKernelError,
+    ) {
+        let error = EngineError::from_legacy(source);
+        assert_eq!(FFIKernelError::from(&error), expected);
+    }
 
     fn exec_error(etype: FFIKernelError, message: &str) -> EngineExecError {
         let message: Handle<ExclusiveRustString> = Box::new(message.to_string()).into();

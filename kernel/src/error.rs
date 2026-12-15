@@ -37,6 +37,50 @@ pub enum Error {
     Kernel(#[from] KernelError),
 }
 
+impl Error {
+    /// Marks an error encountered while pulling writer input, preserving its cause and condition.
+    ///
+    /// Drivers must apply this to both polling failures and item errors so recovery code can
+    /// distinguish failures in nested engine work from a failure at the destination.
+    pub fn into_input_error(mut self) -> Self {
+        if let Self::Engine(error) = &mut self {
+            error.input_error = true;
+        }
+        self
+    }
+
+    /// Returns whether the operation was cancelled.
+    pub fn is_cancelled(&self) -> bool {
+        match self {
+            Self::Kernel(error) => matches!(error.without_backtrace(), KernelError::Cancelled),
+            Self::Engine(error) => matches!(error.condition(), EngineErrorCondition::Cancelled),
+            Self::Delta(_) => false,
+        }
+    }
+
+    /// Returns whether the engine reported [`EngineErrorCondition::FileNotFound`].
+    pub fn is_file_not_found(&self) -> bool {
+        matches!(self, Self::Engine(e) if matches!(e.condition(), EngineErrorCondition::FileNotFound { .. }))
+    }
+
+    /// Returns whether the destination operation reported
+    /// [`EngineErrorCondition::FileAlreadyExists`].
+    pub fn is_file_already_exists(&self) -> bool {
+        matches!(self, Self::Engine(e) if !e.is_input_error() && matches!(e.condition(), EngineErrorCondition::FileAlreadyExists { .. }))
+    }
+
+    /// Returns whether a value could not be parsed.
+    pub fn is_parse_error(&self) -> bool {
+        match self {
+            Self::Kernel(error) => matches!(error.without_backtrace(), KernelError::ParseError(..)),
+            Self::Engine(error) => {
+                matches!(error.condition(), EngineErrorCondition::ParseError { .. })
+            }
+            Self::Delta(_) => false,
+        }
+    }
+}
+
 /// Details of a failed conversion from a scalar into a Rust value.
 ///
 /// Conversion code adds path elements as an error unwinds, producing a path from the outermost

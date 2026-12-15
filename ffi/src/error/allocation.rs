@@ -96,8 +96,9 @@ impl ErrorAllocators {
     /// Calls the callback for `error` and returns its pointer unchanged, including NULL.
     ///
     /// Kernel and Delta errors select their corresponding callbacks, including when a Delta error
-    /// has a Kernel cause. Engine errors use the Kernel callback with a generic error retaining
-    /// the engine cause. The supplied error information remains valid until the callback returns.
+    /// has a Kernel cause. Engine errors use the Kernel callback with the corresponding code,
+    /// or [`FFIKernelError::GenericError`] if neither condition nor source has a code. The supplied
+    /// error information remains valid until the callback returns.
     ///
     /// # Safety
     ///
@@ -127,9 +128,14 @@ impl ErrorAllocators {
                 };
                 unsafe { (self.allocate_delta_error)(self.context, &descriptor) }
             }
-            Error::Engine(error) => unsafe {
-                self.allocate_kernel_error(KernelError::generic_err(error))
-            },
+            Error::Engine(error) => {
+                let message = error.to_string();
+                let descriptor = KernelErrorInfo {
+                    code: (&error).into(),
+                    message: kernel_string_slice!(message),
+                };
+                unsafe { (self.allocate_kernel_error)(self.context, &descriptor) }
+            }
         }
     }
 }
@@ -302,8 +308,8 @@ mod tests {
                 ("message".into(), error.to_string()),
             ],
             Error::Engine(_) => vec![
-                ("code".into(), "GenericError".into()),
-                ("message".into(), "Generic error: file not found: missing\0東京.parquet".into()),
+                ("code".into(), "FileNotFoundError".into()),
+                ("message".into(), "file not found: missing\0東京.parquet".into()),
             ],
             Error::Delta(_) => [
                 ("condition", "DELTA_VERSIONS_NOT_CONTIGUOUS"),
