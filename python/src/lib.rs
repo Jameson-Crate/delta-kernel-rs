@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 mod engine;
 mod scan;
 mod snapshot;
+mod write;
 
 #[pymodule]
 fn delta_kernel(m: &Bound<'_, PyModule>) -> PyResult<()> {
