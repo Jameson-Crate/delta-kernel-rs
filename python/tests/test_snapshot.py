@@ -1,0 +1,25 @@
+from pathlib import Path
+
+import pytest
+
+from delta_kernel import KernelError, Snapshot
+
+DATA = Path(__file__).resolve().parents[2] / "kernel/tests/data"
+TABLE = DATA / "basic_partitioned"
+
+
+def test_snapshot():
+    current = Snapshot(TABLE)
+    assert current.version == 1
+    assert current.partition_columns == ["letter"]
+    assert current.table_root == TABLE.as_uri() + "/"
+    assert Snapshot(current.table_root, version=0).version == 0
+
+
+def test_invalid_location_or_version(tmp_path):
+    with pytest.raises(KernelError):
+        Snapshot(tmp_path)
+    with pytest.raises(KernelError):
+        Snapshot(TABLE, version=100)
+    with pytest.raises(ValueError):
+        Snapshot("s3://bucket/table")
