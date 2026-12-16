@@ -25,6 +25,15 @@ def test_multiple_batches():
     assert all(batch.schema == snapshot.schema for batch in batches)
 
 
+def test_projection():
+    snapshot = Snapshot(TABLE)
+    names = ["number", "letter"]
+    batch = next(snapshot.scan(columns=names).execute())
+    assert batch.schema.names == names
+    with pytest.raises(KernelError):
+        snapshot.scan(["missing"])
+
+
 def test_schema():
     assert Snapshot(TABLE).schema == pa.schema([
         ("letter", pa.string()), ("number", pa.int64()), ("a_float", pa.float64())
