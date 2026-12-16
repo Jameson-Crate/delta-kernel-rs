@@ -4,7 +4,7 @@ from pathlib import Path
 import pyarrow as pa
 import pytest
 
-from delta_kernel import Snapshot
+from delta_kernel import CommitConflictError, KernelError, RetryableCommitError, Snapshot
 
 DATA = Path(__file__).resolve().parents[2] / "kernel/tests/data"
 
@@ -35,6 +35,29 @@ def test_append(table):
     assert values(Snapshot(table)) == sorted(before + [101, 102])
     with pytest.raises(RuntimeError):
         txn.commit()
+
+
+def test_conflict(table):
+    # GIVEN: two writers targeting the same version.
+    snapshot = Snapshot(table)
+    first, second = snapshot.transaction(), snapshot.transaction()
+    first.append(pa.record_batch({"value": [111]}))
+    batch = pa.record_batch({"value": [222]})
+    second.append(batch)
+
+    # WHEN: the first writer wins.
+    assert first.commit() == 1
+    with pytest.raises(CommitConflictError, match="version 1"):
+        second.commit()
+
+    # THEN: the loser cannot retry or append, and its file stays invisible.
+    with pytest.raises(RuntimeError):
+        second.append(batch)
+    with pytest.raises(RuntimeError):
+        second.commit()
+    assert values(Snapshot(table)) == sorted(values(snapshot) + [111])
+    assert issubclass(CommitConflictError, KernelError)
+    assert issubclass(RetryableCommitError, KernelError)
 
 
 def test_reject_invalid_writes(table):

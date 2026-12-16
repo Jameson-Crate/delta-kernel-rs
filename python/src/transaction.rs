@@ -9,8 +9,11 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use tokio::runtime::Builder;
 
-use crate::engine::{Engine, error};
+use crate::engine::{Engine, KernelError, error};
 use crate::write::Writer;
+
+pyo3::create_exception!(delta_kernel, CommitConflictError, KernelError);
+pyo3::create_exception!(delta_kernel, RetryableCommitError, KernelError);
 
 /// A single commit attempt. Create one with Snapshot.transaction().
 #[pyclass(module = "delta_kernel")]
@@ -86,11 +89,13 @@ impl Transaction {
             .ok_or_else(closed)?;
         py.detach(|| match txn.commit(self.engine.as_ref()).map_err(error)? {
             CommitResult::Committed(done) => Ok(done.commit_version()),
-            CommitResult::Conflicted(conflict) => Err(error(format!(
+            CommitResult::Conflicted(conflict) => Err(CommitConflictError::new_err(format!(
                 "Conflict at version {}",
                 conflict.conflict_version()
             ))),
-            CommitResult::Retryable(retry) => Err(error(retry.error)),
+            CommitResult::Retryable(retry) => {
+                Err(RetryableCommitError::new_err(retry.error.to_string()))
+            }
         })
     }
 }
