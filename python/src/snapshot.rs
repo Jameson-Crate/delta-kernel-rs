@@ -32,9 +32,15 @@ impl Snapshot {
         })
     }
 
-    /// Plan a scan of this version.
-    fn scan(&self) -> PyResult<Scan> {
-        let inner = self.inner.clone().scan_builder().build().map_err(error)?;
+    /// Plan a scan, optionally selecting top-level columns in the requested order.
+    #[pyo3(signature = (columns=None))]
+    fn scan(&self, columns: Option<Vec<String>>) -> PyResult<Scan> {
+        let mut builder = self.inner.clone().scan_builder();
+        if let Some(names) = columns {
+            let schema = self.inner.schema().project(&names).map_err(error)?;
+            builder = builder.with_schema(schema);
+        }
+        let inner = builder.build().map_err(error)?;
         Ok(Scan {
             inner,
             engine: self.engine.clone(),
