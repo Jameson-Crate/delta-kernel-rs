@@ -1,0 +1,22 @@
+[workspace]
+
+[package]
+name = "delta_kernel_python"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "delta_kernel"
+crate-type = ["cdylib"]
+
+[dependencies]
+kernel = { package = "delta_kernel", path = "../kernel" }
+delta_kernel_default_engine = { path = "../default-engine" }
+arrow-pyarrow = "60"
+pyo3 = "0.29"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+url = "2"
+
+[profile.dev]
+debug = 0
