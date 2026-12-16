@@ -7,6 +7,7 @@ use kernel::engine::arrow_conversion::TryIntoArrow;
 use pyo3::prelude::*;
 
 use crate::engine::{Engine, error, local_engine};
+use crate::scan::Scan;
 
 /// An immutable version of a local Delta table. Omit version for the latest commit.
 #[pyclass(frozen, module = "delta_kernel")]
@@ -28,6 +29,15 @@ impl Snapshot {
             }
             let inner = builder.build(engine.as_ref()).map_err(error)?;
             Ok(Self { inner, engine })
+        })
+    }
+
+    /// Plan a scan of this version.
+    fn scan(&self) -> PyResult<Scan> {
+        let inner = self.inner.clone().scan_builder().build().map_err(error)?;
+        Ok(Scan {
+            inner,
+            engine: self.engine.clone(),
         })
     }
 

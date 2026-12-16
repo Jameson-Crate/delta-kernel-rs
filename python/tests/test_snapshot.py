@@ -9,6 +9,22 @@ DATA = Path(__file__).resolve().parents[2] / "kernel/tests/data"
 TABLE = DATA / "basic_partitioned"
 
 
+def test_scan_lifetime_and_deletion_vectors():
+    scan = Snapshot(DATA / "table-with-dv-small").scan()
+    first, second = scan.execute(), scan.execute()
+    del scan
+    for stream in (first, second):
+        assert sum(batch.num_rows for batch in stream) == 8
+        assert list(stream) == []
+
+
+def test_multiple_batches():
+    snapshot = Snapshot(TABLE)
+    batches = list(snapshot.scan().execute())
+    assert len(batches) > 1
+    assert all(batch.schema == snapshot.schema for batch in batches)
+
+
 def test_schema():
     assert Snapshot(TABLE).schema == pa.schema([
         ("letter", pa.string()), ("number", pa.int64()), ("a_float", pa.float64())
