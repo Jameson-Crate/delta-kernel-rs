@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
+use arrow_pyarrow::PyArrowType;
 use kernel::SnapshotRef;
+use kernel::arrow::datatypes::Schema;
+use kernel::engine::arrow_conversion::TryIntoArrow;
 use pyo3::prelude::*;
 
 use crate::engine::{Engine, error, local_engine};
@@ -26,6 +29,17 @@ impl Snapshot {
             let inner = builder.build(engine.as_ref()).map_err(error)?;
             Ok(Self { inner, engine })
         })
+    }
+
+    /// Logical table schema as a PyArrow schema.
+    #[getter]
+    fn schema(&self) -> PyResult<PyArrowType<Schema>> {
+        self.inner
+            .schema()
+            .as_ref()
+            .try_into_arrow()
+            .map(PyArrowType)
+            .map_err(error)
     }
 
     /// The version read by this snapshot.

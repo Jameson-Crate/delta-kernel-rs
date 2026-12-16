@@ -1,11 +1,18 @@
 from pathlib import Path
 
+import pyarrow as pa
 import pytest
 
 from delta_kernel import KernelError, Snapshot
 
 DATA = Path(__file__).resolve().parents[2] / "kernel/tests/data"
 TABLE = DATA / "basic_partitioned"
+
+
+def test_schema():
+    assert Snapshot(TABLE).schema == pa.schema([
+        ("letter", pa.string()), ("number", pa.int64()), ("a_float", pa.float64())
+    ])
 
 
 def test_snapshot():
