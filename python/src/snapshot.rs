@@ -8,6 +8,7 @@ use pyo3::prelude::*;
 
 use crate::engine::{Engine, error, local_engine};
 use crate::scan::Scan;
+use crate::transaction::Transaction;
 
 /// An immutable version of a local Delta table. Omit version for the latest commit.
 #[pyclass(frozen, module = "delta_kernel")]
@@ -45,6 +46,11 @@ impl Snapshot {
             inner,
             engine: self.engine.clone(),
         })
+    }
+
+    /// Start an append transaction on an unpartitioned table.
+    fn transaction(&self, py: Python<'_>) -> PyResult<Transaction> {
+        py.detach(|| Transaction::new(self.inner.clone(), self.engine.clone()))
     }
 
     /// Logical table schema as a PyArrow schema.
