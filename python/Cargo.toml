@@ -11,7 +11,7 @@ name = "delta_kernel"
 crate-type = ["cdylib"]
 
 [dependencies]
-kernel = { package = "delta_kernel", path = "../kernel" }
+kernel = { package = "delta_kernel", path = "../kernel", features = ["internal-api"] }
 delta_kernel_default_engine = { path = "../default-engine" }
 arrow-pyarrow = "60"
 pyo3 = "0.29"

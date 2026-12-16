@@ -1,0 +1,51 @@
+use std::path::PathBuf;
+
+use kernel::SnapshotRef;
+use pyo3::prelude::*;
+
+use crate::engine::{Engine, error, local_engine};
+
+/// An immutable version of a local Delta table. Omit version for the latest commit.
+#[pyclass(frozen, module = "delta_kernel")]
+pub(crate) struct Snapshot {
+    inner: SnapshotRef,
+    engine: Engine,
+}
+
+#[pymethods]
+impl Snapshot {
+    #[new]
+    #[pyo3(signature = (path, version=None))]
+    fn new(py: Python<'_>, path: PathBuf, version: Option<u64>) -> PyResult<Self> {
+        py.detach(move || {
+            let (url, engine) = local_engine(path)?;
+            let mut builder = kernel::Snapshot::builder_for(url);
+            if let Some(version) = version {
+                builder = builder.at_version(version);
+            }
+            let inner = builder.build(engine.as_ref()).map_err(error)?;
+            Ok(Self { inner, engine })
+        })
+    }
+
+    /// The version read by this snapshot.
+    #[getter]
+    fn version(&self) -> u64 {
+        self.inner.version()
+    }
+
+    /// The absolute file URL of the table directory.
+    #[getter]
+    fn table_root(&self) -> &str {
+        self.inner.table_root().as_str()
+    }
+
+    /// Logical partition column names in table order.
+    #[getter]
+    fn partition_columns(&self) -> Vec<String> {
+        self.inner
+            .table_configuration()
+            .logical_partition_columns()
+            .to_vec()
+    }
+}
