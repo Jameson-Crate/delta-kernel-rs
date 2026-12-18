@@ -393,6 +393,12 @@ impl<Mode> SnapshotBuilder<Mode> {
             mode: _,
         } = self;
 
+        let retained_catalog_version = max_catalog_version.max(
+            existing_snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.max_catalog_version),
+        );
+
         let metric_context = SnapshotLoadMetricContext {
             operation_id,
             is_catalog_managed: max_catalog_version.is_some(),
@@ -400,7 +406,7 @@ impl<Mode> SnapshotBuilder<Mode> {
             load_type,
         };
 
-        let snapshot = if let Some(snapshot_hint) = snapshot_hint {
+        let mut snapshot = if let Some(snapshot_hint) = snapshot_hint {
             debug!(
                 ?version,
                 ?table_root,
@@ -493,6 +499,17 @@ impl<Mode> SnapshotBuilder<Mode> {
 
         // Post-build validations for catalog-managed tables
         Self::validate_catalog_managed_build_result(&snapshot, version, max_catalog_version)?;
+        if snapshot.max_catalog_version != retained_catalog_version {
+            if let Some(snapshot) = Arc::get_mut(&mut snapshot) {
+                snapshot.max_catalog_version = retained_catalog_version;
+            } else {
+                snapshot = Arc::new(
+                    snapshot
+                        .clone_state()
+                        .with_catalog_version(retained_catalog_version),
+                );
+            }
+        }
         tracing::Span::current().record("version", snapshot.version());
         Ok(snapshot)
     }
@@ -2017,8 +2034,14 @@ pub(super) mod tests {
                 .with_log_tail(log_tail)
                 .with_max_catalog_version(1)
                 .build(engine.as_ref())?;
-            // Then: reuse the immutable snapshot without rereading the commit.
-            assert!(Arc::ptr_eq(&snapshot, &result));
+            // Then: reuse table state without rereading the commit, retaining the new observation
+            // without changing metadata held by existing readers.
+            assert_eq!(snapshot, result);
+            assert_eq!(result.max_catalog_version(), Some(1));
+            assert_eq!(snapshot.max_catalog_version(), staged_snapshot.then_some(1));
+            if staged_snapshot {
+                assert!(Arc::ptr_eq(&snapshot, &result));
+            }
             assert!(!reporter.events().iter().any(|event| matches!(
                 event,
                 MetricEvent::StorageListCompleted(_)
