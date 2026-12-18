@@ -91,6 +91,9 @@ mod cancellation_tests;
 mod crc_write_tests;
 mod hint;
 mod incremental;
+mod merge;
+#[cfg(test)]
+mod merge_tests;
 mod reader;
 mod snapshot_crc;
 #[cfg(test)]
@@ -101,6 +104,7 @@ pub use builder::{IncrementalReplay, IncrementalSnapshotBuilder, SnapshotBuilder
 #[allow(unused_imports)]
 #[internal_api]
 pub(crate) use hint::{PublicationWatermark, SnapshotHint, SnapshotHintFreshness};
+pub use merge::merge_snapshots;
 pub use reader::SnapshotReader;
 use snapshot_crc::SnapshotCrc;
 
@@ -150,6 +154,8 @@ pub struct Snapshot {
     built_as_latest: bool,
     /// Whether the last applicable incremental build requested ignoring new checkpoints.
     skipped_new_checkpoints: bool,
+    /// Greatest catalog version observed while building or deriving this snapshot.
+    max_catalog_version: Option<Version>,
     /// The selected checkpoint's type from a snapshot hint, the checkpoint writer, or the snapshot
     /// an incremental update advanced. Used only when naming and protocol do not decide it, and
     /// replaced by discovery once the checkpoint is read.
@@ -348,6 +354,7 @@ impl Snapshot {
             crc,
             built_as_latest,
             skipped_new_checkpoints,
+            max_catalog_version: None,
             retained_checkpoint_type: None,
             #[cfg(feature = "declarative-plans")]
             checkpoint_info: OnceLock::new(),
@@ -361,6 +368,36 @@ impl Snapshot {
             #[cfg(feature = "adaptive-metadata-in-dev")]
             last_manifest_commit,
         }
+    }
+
+    fn clone_state(&self) -> Self {
+        self.clone_with_segment(self.log_segment.clone())
+    }
+
+    fn clone_with_segment(&self, log_segment: LogSegment) -> Self {
+        Self {
+            span: self.span.clone(),
+            log_segment,
+            table_configuration: self.table_configuration.clone(),
+            crc: self.crc.clone(),
+            built_as_latest: self.built_as_latest,
+            skipped_new_checkpoints: self.skipped_new_checkpoints,
+            max_catalog_version: self.max_catalog_version,
+            retained_checkpoint_type: self.retained_checkpoint_type,
+            #[cfg(feature = "declarative-plans")]
+            checkpoint_info: self.checkpoint_info.clone(),
+            #[cfg(feature = "declarative-plans")]
+            checkpoint_info_init: Mutex::new(()),
+            #[cfg(feature = "adaptive-metadata-in-dev")]
+            checkpoint_action: self.checkpoint_action.clone(),
+            #[cfg(feature = "adaptive-metadata-in-dev")]
+            last_manifest_commit: self.last_manifest_commit.clone(),
+        }
+    }
+
+    fn with_catalog_version(mut self, version: Option<Version>) -> Self {
+        self.max_catalog_version = version;
+        self
     }
 
     /// Returns only completed metadata, without waiting for or starting checkpoint discovery.
@@ -746,6 +783,10 @@ impl Snapshot {
                 .or_else(|| self.checkpoint_action.get().cloned().flatten()),
             #[cfg(feature = "adaptive-metadata-in-dev")]
             last_manifest_commit,
+        )
+        .with_catalog_version(
+            self.max_catalog_version
+                .map(|version| version.max(new_version)),
         ))
     }
 
@@ -872,6 +913,14 @@ impl Snapshot {
     /// [`Self::publish`]) do not change this flag: they carry it over from the source snapshot.
     pub fn is_built_as_latest(&self) -> bool {
         self.built_as_latest
+    }
+
+    /// Returns the greatest catalog version observed while constructing this snapshot.
+    ///
+    /// This can exceed the snapshot version after time travel. It is retained across merges and
+    /// incremental builds, and does not establish that the snapshot is currently latest.
+    pub fn max_catalog_version(&self) -> Option<Version> {
+        self.max_catalog_version
     }
 
     /// Table [`Schema`] at this `Snapshot`s version.
@@ -1791,13 +1840,16 @@ impl Snapshot {
             Ok(bytes_written) => {
                 info!("Wrote CRC file at {}", crc_path.location);
                 let new_log_segment = self.log_segment.try_new_with_crc_file(crc_path)?;
-                let new_snapshot = Arc::new(Snapshot::new_with_crc(
-                    new_log_segment,
-                    self.table_configuration().clone(),
-                    Some(crc),
-                    self.built_as_latest,
-                    self.skipped_new_checkpoints,
-                )?);
+                let new_snapshot = Arc::new(
+                    Snapshot::new_with_crc(
+                        new_log_segment,
+                        self.table_configuration().clone(),
+                        Some(crc),
+                        self.built_as_latest,
+                        self.skipped_new_checkpoints,
+                    )?
+                    .with_catalog_version(self.max_catalog_version),
+                );
                 tracing::Span::current().record("bytes_written", bytes_written);
                 Ok((ChecksumWriteResult::Written, new_snapshot))
             }
@@ -2128,6 +2180,7 @@ impl Snapshot {
             false, /* skipped_new_checkpoints */
         )?;
         new_snapshot.retained_checkpoint_type = Some(checkpoint_type);
+        new_snapshot.max_catalog_version = self.max_catalog_version;
         let new_snapshot = Arc::new(new_snapshot);
         span.record(
             "size_in_bytes",
@@ -2224,13 +2277,16 @@ impl Snapshot {
             return Ok(Arc::clone(self));
         };
 
-        Ok(Arc::new(Snapshot::new_with_crc(
-            log_segment,
-            self.table_configuration().clone(),
-            self.base_crc().cloned(),
-            self.built_as_latest,
-            self.skipped_new_checkpoints,
-        )?))
+        Ok(Arc::new(
+            Snapshot::new_with_crc(
+                log_segment,
+                self.table_configuration().clone(),
+                self.base_crc().cloned(),
+                self.built_as_latest,
+                self.skipped_new_checkpoints,
+            )?
+            .with_catalog_version(self.max_catalog_version),
+        ))
     }
 }
 
